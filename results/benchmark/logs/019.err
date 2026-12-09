@@ -1,0 +1,3 @@
+component n=6 finalD=1
+nodestar_calls=0 nodestar_wins=0 nodestar_prunes=0 root_forced=0 node_forced=0 fc_infeasible=0 red_forbid=0 red_merge=0 ls_tried=80 ls_accept=60 ls_reject=20 dfs_nodes=0
+ls_cand_hist(0..6,7+): 50 10 0 0 0 0 0 0

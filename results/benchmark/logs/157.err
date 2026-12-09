@@ -1,0 +1,8 @@
+component n=157 finalD=1
+component n=14 finalD=1
+component n=8 finalD=1
+component n=48 finalD=1
+component n=3 finalD=1
+component n=7 finalD=1
+nodestar_calls=0 nodestar_wins=0 nodestar_prunes=0 root_forced=1726 node_forced=-1726 fc_infeasible=0 red_forbid=0 red_merge=0 ls_tried=5280 ls_accept=5197 ls_reject=83 dfs_nodes=0
+ls_cand_hist(0..6,7+): 4876 320 1 0 0 0 0 0

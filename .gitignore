@@ -1,0 +1,31 @@
+# Archived material not used by the paper
+_archive/
+
+# Third-party solvers (KaPoCE, PaSTEC): fetch from upstream, see scripts/build_kapoce.sh
+external/
+
+# Build outputs
+bin/
+src/startrail_spoj_full.cpp
+*.exe
+*.o
+
+# Tool caches and local assistant config
+graphify-out/
+.claude/
+CLAUDE.md
+__pycache__/
+
+# LaTeX intermediates
+docs/**/*.aux
+docs/**/*.log
+docs/**/*.out
+docs/**/*.toc
+docs/**/*.synctex.gz
+docs/**/*.fls
+docs/**/*.fdb_latexmk
+
+# OS files
+desktop.ini
+Thumbs.db
+.DS_Store

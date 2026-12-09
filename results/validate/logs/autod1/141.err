@@ -1,0 +1,7 @@
+component n=95 finalD=1
+component n=23 finalD=1
+component n=70 finalD=1
+component n=22 finalD=1
+component n=25 finalD=1
+nodestar_calls=5108 nodestar_wins=5102 nodestar_prunes=2517 root_forced=2124 node_forced=-2124 fc_infeasible=0 red_forbid=0 red_merge=0 ls_tried=14440 ls_accept=13574 ls_reject=866 dfs_nodes=5186
+ls_cand_hist(0..6,7+): 13040 492 41 1 0 0 0 0

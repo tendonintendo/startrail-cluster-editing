@@ -1,0 +1,17 @@
+component n=7 finalD=1
+component n=13 finalD=1
+component n=100 finalD=1
+component n=10 finalD=1
+component n=9 finalD=1
+component n=3 finalD=1
+component n=3 finalD=1
+component n=7 finalD=1
+component n=4 finalD=1
+component n=28 finalD=1
+component n=5 finalD=1
+component n=3 finalD=1
+component n=7 finalD=1
+component n=7 finalD=1
+component n=3 finalD=1
+nodestar_calls=0 nodestar_wins=0 nodestar_prunes=0 root_forced=0 node_forced=0 fc_infeasible=0 red_forbid=0 red_merge=0 ls_tried=2800 ls_accept=2718 ls_reject=82 dfs_nodes=0
+ls_cand_hist(0..6,7+): 2646 72 0 0 0 0 0 0

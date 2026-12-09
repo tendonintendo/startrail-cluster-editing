@@ -1,0 +1,15 @@
+component n=16 finalD=1
+component n=33 finalD=1
+component n=21 finalD=1
+component n=19 finalD=1
+component n=6 finalD=1
+component n=18 finalD=1
+component n=5 finalD=1
+component n=7 finalD=1
+component n=5 finalD=1
+component n=4 finalD=1
+component n=7 finalD=1
+component n=9 finalD=1
+component n=6 finalD=1
+nodestar_calls=0 nodestar_wins=0 nodestar_prunes=0 root_forced=0 node_forced=0 fc_infeasible=0 red_forbid=0 red_merge=0 ls_tried=6510 ls_accept=6209 ls_reject=301 dfs_nodes=0
+ls_cand_hist(0..6,7+): 5614 592 3 0 0 0 0 0

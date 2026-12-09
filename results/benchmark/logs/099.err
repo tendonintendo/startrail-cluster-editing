@@ -1,0 +1,3 @@
+component n=184 finalD=2
+nodestar_calls=328 nodestar_wins=328 nodestar_prunes=164 root_forced=11989 node_forced=-11989 fc_infeasible=0 red_forbid=0 red_merge=0 ls_tried=16299 ls_accept=15466 ls_reject=833 dfs_nodes=331
+ls_cand_hist(0..6,7+): 14929 488 48 1 0 0 0 0

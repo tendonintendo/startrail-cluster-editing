@@ -1,0 +1,16 @@
+component n=38 finalD=1
+component n=46 finalD=1
+component n=55 finalD=1
+component n=36 finalD=1
+component n=20 finalD=1
+component n=4 finalD=1
+component n=6 finalD=1
+component n=4 finalD=1
+component n=10 finalD=1
+component n=3 finalD=1
+component n=9 finalD=1
+component n=3 finalD=1
+component n=3 finalD=1
+component n=4 finalD=1
+nodestar_calls=3 nodestar_wins=0 nodestar_prunes=0 root_forced=274 node_forced=-273 fc_infeasible=0 red_forbid=0 red_merge=0 ls_tried=11575 ls_accept=11177 ls_reject=398 dfs_nodes=8
+ls_cand_hist(0..6,7+): 10656 509 11 1 0 0 0 0

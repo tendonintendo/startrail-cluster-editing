@@ -1,0 +1,864 @@
+\documentclass[journal]{IAENGtran}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amsfonts,amssymb}
+\usepackage{geometry}
+\usepackage{booktabs}
+\let\labelindent\relax
+\usepackage[inline]{enumitem}
+\usepackage{float}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.16}
+\usepackage{url}
+\usepackage{amsthm}
+\usepackage{xcolor}
+\usepackage[ruled,vlined,linesnumbered]{algorithm2e}
+\usepackage[none]{hyphenat}
+\usetikzlibrary{shapes.geometric,arrows.meta,positioning,fit,calc}
+
+\newtheorem{lemma}{Lemma}
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}{Proposition}
+\newtheorem{definition}{Definition}
+\newtheorem{remark}{Remark}
+\newtheorem{corollary}{Corollary}
+
+\newcommand{\OPT}{\mathrm{OPT}}
+\newcommand{\LB}{\mathrm{LB}}
+\newcommand{\UB}{\mathrm{UB}}
+\newcommand{\profit}{\mathrm{profit}}
+\newcommand{\cost}{\mathrm{cost}}
+\newcommand{\instance}[1]{\texttt{exact#1}}
+\newcommand{\solver}{\textup{\textsc{StarTrail}}}
+\definecolor{acc}{gray}{0.08}
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+
+\geometry{
+    a4paper,
+    top=0.7in,
+    bottom=0.7in,
+    left=0.65in,
+    right=0.65in,
+    headheight=0.3in,
+    headsep=0.1in,
+    footskip=0.3in,
+    columnsep=0.2in
+}
+
+\setlength{\textwidth}{6.96in}
+\setlength{\columnwidth}{3.38in}
+
+\renewcommand{\baselinestretch}{1.0}
+\AtBeginDocument{\fontsize{10pt}{13.6pt}\selectfont}
+
+\pagenumbering{gobble}
+
+\begin{document}
+
+\title{Persistent Capacity-Scaled Star Packing for Exact Cluster Editing}
+{\hyphenpenalty=10000 \exhyphenpenalty=10000
+    \author{
+        Rully Soelaiman, \textit{Member, IAENG}%
+        \thanks{Manuscript received November 23, 2026. This work was supported in part by Sepuluh Nopember Institute of Technology, Surabaya, Indonesia.}%
+        \thanks{Rully Soelaiman is an associate professor at Sepuluh Nopember Institute of Technology, Department of Informatics, Surabaya, Indonesia (e-mail: rully130270@gmail.com).},
+        and Muhammad Rengga Putra Kuncoro%
+        \thanks{Muhammad Rengga Putra Kuncoro is an undergraduate student at Sepuluh Nopember Institute of Technology, Department of Informatics, Surabaya, Indonesia (e-mail: muhammadrenggaaputrakuncoro@gmail.com).}
+    }
+}
+\maketitle
+
+\begin{abstract}
+Exact Cluster Editing solvers spend most of their time not finding the answer, but proving that nothing beats it. The PACE 2021 winner, KaPoCE, does the proving with a packing of stars, and builds that packing from scratch at every node of its search, which gives it a fresh, strong bound at every node. But a branch changes only one pair, so most of the parent's packing is still good. Our solver, \solver{}, builds the packing once, patches it when the search branches, and puts it back exactly as it was when the search returns. We also make the packing fractional by the low-tech method of multiplying every weight by 2: two stars can now share a pair half-and-half, and since the optimum doubles too, nothing else needs to know. On the 100 public PACE 2021 instances, \solver{} solves 86 to KaPoCE's 85, uses less than half the CPU time on the ones both solve, and agrees with KaPoCE on every one of them. To check that it is actually right, we let a script translate the same code into a submission for SPOJ's ADAPARTI, whose hidden tests we never see; it is accepted.
+\end{abstract}
+
+\begin{IAENGkeywords}
+cluster editing, correlation clustering, branch and bound, packing lower bounds, capacity scaling, algorithm engineering.
+\end{IAENGkeywords}
+
+%=====================================================================
+\section{Introduction}
+\label{sec:intro}
+%=====================================================================
+\IAENGPARstart{C}{lustering} a set of objects from pairwise similarity judgments is one of the most common tasks in data analysis. When the judgments are binary, the data form a graph whose edges join objects judged similar, and a perfect clustering corresponds to a \emph{cluster graph}, a disjoint union of cliques. Real data are noisy, so the graph is rarely a cluster graph, and the natural question is how few edge modifications are needed to make it one. This is the Cluster Editing problem. It is NP-hard \cite{shamir2004} and is also studied as Correlation Clustering \cite{bansal2004}, with applications that range from gene expression analysis to document clustering \cite{gramm2005}.
+
+Exact algorithms for Cluster Editing have a long history in parameterized complexity, where the number of edits $k$ is the parameter \cite{gramm2005,bocker2011,cygan2015}. The 2021 edition of the Parameterized Algorithms and Computational Experiments Challenge (PACE) made the problem its subject and evaluated exact solvers on 200 instances under a 30-minute limit per instance \cite{kellerhals2021}. The winner of the exact track, KaPoCE, is a branch-and-bound solver whose authors report that the instances they can solve are usually solved by reduction rules alone, and that once branching is needed a solution is usually not found in reasonable time \cite{blasius2022}. They identify good lower bounds as the key ingredient of their algorithm. Fig.~\ref{fig:pipeline_overview} previews the pipeline that this paper builds around that observation.
+
+\begin{figure*}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+    font=\small, >=Stealth,
+    tn/.style={rectangle, draw, rounded corners=3pt, fill=white, align=center, minimum width=2.5cm, minimum height=0.8cm, inner sep=2pt},
+    cell/.style={rectangle, draw, minimum width=1.0cm, minimum height=0.55cm, inner sep=0pt, font=\scriptsize},
+    pbox/.style={rectangle, draw, rounded corners=2pt, fill=white, align=center, minimum width=2.25cm, minimum height=0.85cm, inner sep=2pt, font=\footnotesize},
+    vx/.style={circle, draw, fill=white, minimum size=4.2mm, inner sep=0pt, font=\scriptsize},
+    hl/.style={line width=1.6pt, acc},
+    nl/.style={densely dashed, gray!70},
+    hnl/.style={densely dashed, line width=1.1pt, acc},
+    arr/.style={->, thick},
+    ttl/.style={font=\small\bfseries, anchor=west}]
+
+% ---------- (a) one packing for the whole search ----------
+\node[ttl] at (-0.2,0.85) {(a) One star packing for the whole search};
+\node[tn] (r) at (2.3,0) {packing $P$ at node $x$};
+\node[tn] (m) at (0.9,-1.7) {$P$ after merge $u,v$};
+\node[tn] (f) at (3.9,-1.7) {$P$ after forbid $uv$};
+\node[tn] (g) at (0.9,-3.4) {deeper node};
+\draw[arr] (r) -- node[left, font=\scriptsize, pos=0.45]{merge} (m);
+\draw[arr] (r) -- node[right, font=\scriptsize, pos=0.45]{forbid} (f);
+\draw[arr] (m) -- (g);
+\node[font=\scriptsize, align=left, anchor=west] at (1.95,-2.65) {drop stars at $u,v$,\\refill, one LS round};
+\draw[->, densely dashed, thick, acc] (g.west) .. controls (-1.0,-3.4) and (-1.0,0) .. node[left, font=\scriptsize, align=right, text=acc]{undo:\\replay\\journal\\to $\mu$} (r.west);
+% journal
+\node[font=\scriptsize, anchor=west] at (5.75,0.45) {journal of signed unit changes};
+\foreach \t [count=\i] in {$+1\,S_2$, $-1\,S_5$, $+2\,S_9$, $-1\,S_3$} {
+  \node[cell] (j\i) at (6.25+\i*1.0-1.0,-0.2) {\t};
+}
+\draw[line width=1.4pt, acc] (5.75,0.12) -- (5.75,-0.52);
+\node[font=\scriptsize, text=acc, anchor=east] at (5.7,-0.2) {mark $\mu$};
+\draw[->, thick, gray] (5.8,-0.85) -- node[below, font=\scriptsize, text=black]{written while descending} (9.7,-0.85);
+\draw[<-, thick, acc] (5.8,-1.75) -- node[below, font=\scriptsize, text=black]{inverted in reverse on return} (9.7,-1.75);
+
+% ---------- (b) capacity scaling on C5 ----------
+\begin{scope}[shift={(11.9,-1.3)}]
+\node[ttl] at (-1.35,2.15) {(b) Scaling by $D{=}2$ on the 5-cycle};
+\foreach \k in {1,...,5} { \coordinate (a\k) at ({90+72*(\k-1)}:0.95); }
+\draw[gray!70] (a4) -- (a5);
+\draw[hl] (a5) -- (a1) -- (a2);  \draw[hnl] (a5) -- (a2);
+\draw[hl] (a2) -- (a3) -- (a4);  \draw[hnl] (a2) -- (a4);
+\foreach \k in {1,...,5} { \node[vx] at (a\k) {\k}; }
+\node[font=\scriptsize, align=center] at (0,-1.55) {$D{=}1$: capacity 1 per pair\\2 paths fit\\bound $=2$};
+\end{scope}
+\begin{scope}[shift={(15.0,-1.3)}]
+\foreach \k in {1,...,5} { \coordinate (b\k) at ({90+72*(\k-1)}:0.95); }
+\draw[hnl] (b1) -- (b3); \draw[hnl] (b3) -- (b5); \draw[hnl] (b5) -- (b2); \draw[hnl] (b2) -- (b4); \draw[hnl] (b4) -- (b1);
+\draw[hl] (b1) -- (b2) -- (b3) -- (b4) -- (b5) -- (b1);
+\foreach \k in {1,...,5} { \node[vx] at (b\k) {\k}; }
+\node[font=\scriptsize, align=center] at (0,-1.55) {$D{=}2$: capacity 2 per pair\\all 5 paths fit\\bound $=\tfrac52\to3=\OPT$};
+\end{scope}
+
+% ---------- (c) pipeline ----------
+\node[ttl] at (-0.2,-4.55) {(c) Per component};
+\node[pbox] (p1) at (1.15,-5.35) {input graph\\(SPOJ or PACE)};
+\node[pbox] (p2) at (4.05,-5.35) {split into\\components};
+\node[pbox] (p3) at (6.95,-5.35) {weights $\times D$};
+\node[pbox] (p4) at (9.85,-5.35) {root forcing,\\bracket $[\LB,\UB]$};
+\node[pbox] (p5) at (12.75,-5.35) {budget search\\using (a)};
+\node[pbox] (p6) at (15.65,-5.35) {answer $\div D$,\\summed};
+\foreach \x/\y in {p1/p2,p2/p3,p3/p4,p4/p5,p5/p6} { \draw[arr] (\x) -- (\y); }
+\draw[arr, gray] (p4.north) -- ++(0,0.35) -| node[pos=0.25, above, font=\scriptsize, text=black]{$\LB=\UB$: skip the search} (p6.north);
+\end{tikzpicture}}
+\caption{An overview of \solver{}. (a) The search keeps one star packing. A branch removes only the stars it invalidates and refills the freed capacity; every unit added or removed is written to a journal, and returning from the branch replays the journal backwards to the mark $\mu$, restoring the packing exactly. (b) The 5-cycle: with capacity one per pair, two induced paths fit and the bound is 2; after doubling all weights, all five fit with one unit each, which in original units is $\tfrac52$, and since budgets are searched in steps of $D$ this rounds up to the optimum 3. (c) Each connected component is scaled, bracketed at the root, and solved by a budget search unless the bracket already closes. The SPOJ build is generated from the same source and differs only in input, output and a stop once more than 12 edits are provably needed.}
+\label{fig:pipeline_overview}
+\end{figure*}
+
+A strong bound is only useful if it is cheap enough to evaluate at every node of the search tree, and this is the first challenge. The best bounds used in practice are packings of conflict structures, such as induced paths on three vertices or stars, each of which certifies that some of its vertex pairs must be edited \cite{blasius2022,hartung2015}. Constructing a good packing involves greedy construction followed by local search, and KaPoCE rebuilds its star packing from scratch at every node \cite{blasius2022}. In our measurements a from-scratch star bound on one PACE instance costs about 25\,ms per node, which limits the search to a few thousand nodes per minute. Yet a branching decision changes a single vertex pair, so most of the parent's packing is still valid in the child. The question is how to reuse it without losing exactness when the search backtracks.
+
+The second challenge is the strength of the bound itself. On dense, noisy graphs, the instances that resist exact solution most, integral star packings strand capacity: a vertex pair that could support two half-weight stars supports only one whole star or none. Fractional packings avoid this, but computing them with a linear-programming solver at every node is expensive, and the only fractional star bound we found in a PACE solver, that of PaSTEC, is computed once before branching and only for small instances \cite{bartier2021}. The question is how to obtain the strength of a fractional packing at the cost of the integral local search that the solver already runs.
+
+This paper is motivated by two evaluation settings with different roles. The first is the problem \texttt{ADAPARTI} on the Sphere Online Judge (SPOJ) \cite{spojadaparti}, which asks for the exact optimum of instances with at most 62 vertices, given as adjacency matrices, and promises that the optimum is at most 12. Its hidden test data act as an oracle that we do not control, so an accepted submission is independent evidence of exactness. The second is the public half of the PACE 2021 exact track \cite{kellerhals2021}, 100 instances with up to 620 vertices and 163{,}863 edges, on which we compare running time with KaPoCE. We address both with one solver, \solver{}, built in three stages:
+
+\begin{enumerate}[label=\roman*.]
+    \item \textbf{Root bracketing:} computing an upper bound with a clustering heuristic and applying forced choices \cite{blasius2022} to a fixpoint, so that the search starts from a reduced, heavier instance whose optimum is bracketed between a packing bound and the heuristic.
+    \item \textbf{Persistent star packing:} maintaining one weighted star packing across the whole depth-first search, repaired locally after each branching decision and restored exactly on backtracking by replaying a journal of signed unit changes.
+    \item \textbf{Capacity scaling:} multiplying every pair weight by an integer $D$, chosen automatically per component, so that the integral packing of the scaled instance is a fractional packing of the original, and searching only budgets that are multiples of $D$ so that every bound is rounded up for free.
+\end{enumerate}
+
+The SPOJ submission is not a separate implementation. A script generates it from the same source by replacing the input and output routines, adding an early stop once a component provably needs more edits than the remaining cap, and shortening identifiers to fit the judge's source-size limit. A verdict on SPOJ is therefore a verdict on the solver that is benchmarked on PACE.
+
+The contribution of this work is an engineering one, and we state its extent carefully. Every component above has prior art, which Section~\ref{sec:related} reviews: merge-and-forbid branching \cite{bocker2011}, star packing bounds and forced choices \cite{blasius2022}, incremental packing maintenance \cite{gottesburen2020,bartier2021}, trail-based undo \cite{een2003}, and capacity scaling as a general device \cite{edmonds1972}. What we did not find in our searches, which are not exhaustive, is capacity scaling applied to a cluster-editing packing bound inside the search, or exact rollback of a weighted star packing that includes the changes made by local search. Neither is a new theorem. The combination is nevertheless effective: under a 30-minute limit on the 100 public PACE instances, \solver{} solves 86 and KaPoCE 85 under the same setup, the answers agree on all 84 instances both solve, and on those 84 our total CPU time is 580\,s against 1230\,s for KaPoCE. The SPOJ submission generated from the same source is accepted.
+
+The rest of the paper is organized as follows. Section~\ref{sec:related} reviews related work. Section~\ref{sec:problem} formalizes the problem, the weighted instances that the search operates on, the packing lower bounds, and the two evaluation settings. Section~\ref{sec:method} presents the method, Section~\ref{sec:results} the experiments, Section~\ref{sec:future} future work, and Section~\ref{sec:conclusion} concludes.
+
+\subsection{Notation and Preliminary Definitions}
+\label{sec:notation}
+Because the method combines graph editing, weighted instances, packings and a scaled search, we summarize the principal notation here in narrative form, grouped by the stage in which each symbol first appears. This subsection is an orientation; the formal definitions are given at first use in Section~\ref{sec:problem}.
+
+\textit{Graphs and solutions.} The input is a simple undirected graph $G=(V,E)$ with $n=|V|$ vertices and $m=|E|$ edges. A \emph{pair} is an unordered pair $uv$ of distinct vertices, and $\binom{V}{2}$ denotes the set of all pairs. An \emph{edit set} $F\subseteq\binom{V}{2}$ is a set of pairs whose adjacency is flipped, giving the graph $G\triangle F$. A \emph{clustering} $\mathcal{C}$ is a partition of $V$ into clusters; each clustering determines exactly one edit set, and conversely each edit set producing a cluster graph determines a clustering. $\OPT(G)$ is the minimum size of such an edit set, and $k$ denotes a budget, the number of edits allowed.
+
+\textit{Weighted instances.} During search the solver works on a weighted instance given by a weight function $s$ on pairs, with $s(uv)>0$ for an edge, $s(uv)<0$ for a non-edge, and $s(uv)=-\infty$ for a \emph{forbidden} pair that may never be joined. The cost of editing $uv$ is $|s(uv)|$. A \emph{merge} of $u$ and $v$ fixes them in the same cluster and replaces them by one vertex; a \emph{forbid} fixes them in different clusters. For a set $C$ of vertices, $e(C)$ and $ne(C)$ count its internal edges and non-edges, and $\profit(C)=e(C)-ne(C)$.
+
+\textit{Bounds and packings.} $\LB$ and $\UB$ denote lower and upper bounds on the optimum of the current instance. A \emph{star} $(c,L)$ has a center $c$ and a set of leaves $L$; a \emph{packing} assigns each star a number of units $w_S$ without exceeding any pair's capacity $|s(p)|$. The \emph{residual capacity} of a pair is its capacity minus the units that the packing places on it.
+
+\textit{Scaling and search.} $D$ is the capacity scale, a positive integer by which all weights are multiplied; $G^{(D)}$ is the scaled instance. The search tests budgets $B$ that are multiples of $D$, and a \emph{mark} is a position in the undo journal to which the packing can be restored. These symbols recur in Section~\ref{sec:method}.
+
+%=====================================================================
+\section{Related Work}
+\label{sec:related}
+%=====================================================================
+Exact Cluster Editing has been approached from parameterized algorithms, from integer programming, and, since PACE 2021, from algorithm engineering of branch-and-bound solvers. This section positions \solver{} with respect to each.
+
+\subsection{Parameterized Algorithms and Kernels}
+Shamir, Sharan and Tsur proved Cluster Editing NP-complete and studied it among other cluster graph modification problems \cite{shamir2004}; Bansal, Blum and Chawla introduced the equivalent Correlation Clustering formulation for approximation \cite{bansal2004}. Parameterized by the number of edits $k$, the problem is fixed-parameter tractable by Cai's general result on modification problems for hereditary properties, which branches on induced paths of three vertices in $O(3^k)$ \cite{cai1996}. Gramm et al.\ refined the branching to $O(2.27^k+|V|^3)$ and gave a kernel with $O(k^2)$ vertices \cite{gramm2005}. Later kernels reduced the bound to $2k$ vertices \cite{chen2012,cao2012}, and Böcker reduced the search tree from $O(1.76^k)$ to $O(1.62^k)$ \cite{bocker2012}. These results bound the worst case in $k$, but on PACE instances the optimum is often in the thousands, so practical solvers depend on reductions and bounds rather than on the exponent. Böcker, Briesemeister and Klau evaluated exact algorithms in practice and introduced the weighted merge-and-forbid branching on which \solver{} and KaPoCE are both built \cite{bocker2011}. Hartung and Hoos tuned such a solver automatically and used packings of conflict triples as lower bounds \cite{hartung2015}.
+
+\subsection{PACE 2021 Exact Solvers}
+The PACE 2021 challenge made Cluster Editing its problem and released half of its exact-track instances publicly \cite{kellerhals2021}. KaPoCE, by Bläsius et al., won the exact track \cite{pace2021results}. It branches on pairs of the weighted instance, bounds with packings of stars, which certify more edits per pair than paths of three vertices, and applies forced choices: if fixing a pair one way would push the bound above the budget, the pair is fixed the other way \cite{blasius2022}. Its packing is rebuilt at each node. PaSTEC, which placed third, combines paths, stars and twin reductions; its description reports a fractional star bound for small instances \cite{bartier2021}, which in its source is a linear program over paths and three-leaf stars solved once before branching. The ADE solver, which placed second, maintains its path packing incrementally along the search, following Gottesbüren et al.\ \cite{bille2021,gottesburen2020}. \solver{} reuses KaPoCE's bound and forcing machinery and differs in how the packing is maintained and in making it fractional by scaling.
+
+\subsection{Relaxations and Lower Bounds}
+Cluster Editing is a special case of clique partitioning, whose polytope Grötschel and Wakabayashi studied through triangle and 2-partition inequalities \cite{grotschel1990}. The triangle linear program yields a constant-factor approximation \cite{ailon2008}, and the stronger cluster linear program assigns a variable to every possible cluster \cite{mehrotra1998,cao2024}. A fractional star packing is a feasible dual solution of a relaxation of this kind, so its value is a valid lower bound. Branch-and-bound solvers rarely solve such programs at every node because of their cost; packings computed combinatorially give weaker but much cheaper bounds, and our capacity scaling is a way to move a combinatorial packing towards its fractional counterpart without a linear-programming solver. Scaling capacities by an integer factor is a classical device in network flow \cite{edmonds1972}; we use it only for the elementary fact that scaling all weights scales the optimum.
+
+\subsection{Incremental Bounds and Undo}
+Maintaining a bound along the search instead of recomputing it is established in related editing problems. Gottesbüren et al.\ update a packing of forbidden subgraphs for Quasi-Threshold Editing as the search descends, copying state to children rather than undoing it \cite{gottesburen2020}, and PaSTEC updates unweighted stars locally while copying the instance per child \cite{bartier2021}. Restoring state on backtracking through a trail of changes is the standard technique of SAT and constraint solvers \cite{een2003}. Our rollback applies that technique to a weighted star packing, including the changes that local search makes to stars that existed before a branch, which is what makes it exact.
+
+%=====================================================================
+\section{Problem Statement}
+\label{sec:problem}
+%=====================================================================
+This section formalizes Cluster Editing and the weighted instances that the search operates on, establishes the packing lower bound that drives pruning, and specifies the two evaluation settings. The definitions follow the standard treatment \cite{gramm2005,bocker2011,blasius2022}; the proofs are included because later sections depend on their exact form.
+
+\subsection{Cluster Graphs and Edit Sets}
+
+\begin{definition}[Cluster Editing]
+A graph is a \emph{cluster graph} if every connected component is a clique. Given a graph $G=(V,E)$, an \emph{edit set} is a set $F\subseteq\binom{V}{2}$ such that $G\triangle F=(V,E\triangle F)$ is a cluster graph. The optimization problem asks for $\OPT(G)$, the minimum $|F|$ over all edit sets. The decision problem asks, for a budget $k$, whether $\OPT(G)\le k$.
+\end{definition}
+
+Edit sets and clusterings are two views of one object. A clustering $\mathcal{C}$ of $V$ determines the edit set consisting of the edges between clusters and the non-edges within clusters, and every edit set arises this way from the components of $G\triangle F$. We therefore write $\cost(\mathcal{C})$ for the size of that edit set. The obstruction to being a cluster graph is local.
+
+\begin{lemma}\label{lem:p3}
+A graph is a cluster graph if and only if it contains no induced path on three vertices, that is, no vertices $u,c,v$ with $uc,cv\in E$ and $uv\notin E$.
+\end{lemma}
+\begin{proof}
+In a clique every two vertices are adjacent, so no induced path exists inside a component, and none crosses components. Conversely, if a component is not a clique, it contains two non-adjacent vertices; a shortest path between them has length at least two, and its first three vertices form an induced path.
+\end{proof}
+
+We call such a triple a \emph{conflict}. Any edit set must edit at least one of the three pairs of every conflict, which gives the classical $O(3^k)$ search tree \cite{cai1996,gramm2005} and the simplest lower bound: the number of conflicts in a family whose pairs are disjoint.
+
+\subsection{Weighted Instances, Merges and Forbids}
+Exact solvers do not branch on edits directly. They branch on whether two vertices end up in the same cluster, and record the decision by changing the instance. This requires a weighted generalization \cite{bocker2011}.
+
+\begin{definition}[Weighted instance]
+A weighted instance on a vertex set $V$ is a function $s:\binom{V}{2}\to\mathbb{Z}\cup\{-\infty\}$. A pair $uv$ is an \emph{edge} if $s(uv)>0$, a \emph{non-edge} if $s(uv)<0$, and \emph{forbidden} if $s(uv)=-\infty$. The cost of a clustering $\mathcal{C}$ is
+\begin{equation}\label{eq:wcost}
+\cost(\mathcal{C})=\sum_{\substack{uv\ \text{split by}\ \mathcal{C}\\ s(uv)>0}} s(uv)\;+\sum_{\substack{uv\ \text{inside a cluster}\\ s(uv)<0}} |s(uv)|,
+\end{equation}
+which is infinite if a forbidden pair lies inside a cluster. A graph corresponds to $s(uv)=+1$ on edges and $-1$ on non-edges.
+\end{definition}
+
+Pairs of weight $0$ cost nothing either way. Two operations change an instance, one for each answer to the question ``are $u$ and $v$ in the same cluster?''.
+
+\begin{itemize}
+    \item \textbf{Forbid $uv$.} Set $s(uv)=-\infty$. If $uv$ was an edge, its weight $s(uv)$ is paid now, since it will be split.
+    \item \textbf{Merge $u$ and $v$.} Replace $u$ and $v$ by a single vertex $u'$ with $s(u'x)=s(ux)+s(vx)$ for every other vertex $x$. If $uv$ was a non-edge, $|s(uv)|$ is paid now. For every $x$ where $s(ux)$ and $s(vx)$ have opposite signs, $\min(|s(ux)|,|s(vx)|)$ is paid now, because whichever way $x$ is placed relative to $u'$, the cheaper of the two pairs is edited.
+\end{itemize}
+
+\begin{lemma}\label{lem:branch}
+For any pair $uv$ of a weighted instance $s$, $\OPT(s)=\min\{\OPT(s_{\mathrm{merge}})+c_{\mathrm{merge}},\ \OPT(s_{\mathrm{forbid}})+c_{\mathrm{forbid}}\}$, where $c_{\mathrm{merge}}$ and $c_{\mathrm{forbid}}$ are the costs paid by the two operations.
+\end{lemma}
+\begin{proof}
+Every clustering either places $u$ and $v$ together or apart. Clusterings with $u,v$ apart are exactly the finite-cost clusterings of $s_{\mathrm{forbid}}$, and their cost differs by the edge weight paid. Clusterings with $u,v$ together correspond one-to-one with clusterings of $s_{\mathrm{merge}}$. Write $a=s(ux)$ and $b=s(vx)$ for another vertex $x$. If $x$ is in the cluster of $u'$, the original cost on $ux,vx$ is the sum of the magnitudes of the negative values among $a,b$, and the merged cost is $\max(0,-(a+b))$; if $x$ is outside, the original cost is the sum of the positive values among $a,b$, and the merged cost is $\max(0,a+b)$. In both cases the difference is $\min(|a|,|b|)$ when $a$ and $b$ have opposite signs and $0$ otherwise, which is the cost paid at the merge.
+\end{proof}
+
+Lemma~\ref{lem:branch} is the basis of exactness: a search that branches on merge and forbid, and prunes only branches whose lower bound exceeds the budget, finds the optimum. Merging also tends to disconnect the instance; since an optimal clustering never joins two connected components \cite{gramm2005}, each component can be solved separately and the optima added.
+
+\subsection{Profit Formulation}
+A second view of the cost explains what a lower bound has to capture. For a graph, let $\profit(C)=e(C)-ne(C)$ for a cluster $C$.
+
+\begin{proposition}\label{prop:profit}
+For every clustering $\mathcal{C}$ of a graph with $m$ edges,
+\begin{equation}\label{eq:profit}
+\cost(\mathcal{C})=m-\sum_{C\in\mathcal{C}}\profit(C),
+\end{equation}
+so $\OPT=m-P^{*}$, where $P^{*}$ is the maximum total profit of a clustering.
+\end{proposition}
+\begin{proof}
+The edit set of $\mathcal{C}$ consists of the edges between clusters, of which there are $m-\sum_C e(C)$, and the non-edges inside clusters, of which there are $\sum_C ne(C)$.
+\end{proof}
+
+A clustering is cheap exactly when its clusters are dense. On sparse graphs with clear clusters, most edges lie inside optimal clusters and $\OPT$ is far below $m$. On the dense, noisy instances that resist exact solution, optimal clusters have profit close to zero and $\OPT$ approaches a constant fraction of $m$, so a lower bound must certify a large fraction of all edges as edited.
+
+\subsection{Conflict Structures and Packing Bounds}
+A lower bound for Cluster Editing is a certificate that a certain number of edits is unavoidable. The certificates used in \solver{}, as in KaPoCE \cite{blasius2022}, are stars.
+
+\begin{definition}[Star]
+A \emph{star} $S=(c,L)$ in a weighted instance consists of a center $c$ and a set $L$ of at least two leaves such that $s(cl)>0$ for every leaf $l$ and $s(ll')<0$ for every two distinct leaves. Its pairs are the $|L|$ \emph{spokes} $cl$ and the $\binom{|L|}{2}$ leaf pairs.
+\end{definition}
+
+A conflict of Lemma~\ref{lem:p3} is a star with two leaves. Fig.~\ref{fig:star} shows a larger one.
+
+\begin{lemma}\label{lem:star}
+Every clustering edits at least $|L|-1$ pairs of a star $(c,L)$.
+\end{lemma}
+\begin{proof}
+Let $j$ be the number of leaves in the cluster of $c$. The other $|L|-j$ spokes are split, and the $\binom{j}{2}$ leaf pairs inside the cluster are non-edges that are kept together. The total $|L|-j+\binom{j}{2}$ is at least $|L|-1$ for every integer $j\ge0$, since $\binom{j}{2}\ge j-1$.
+\end{proof}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[font=\small,
+    v/.style={circle, draw, fill=white, minimum size=5mm, inner sep=0pt},
+    sp/.style={thick},
+    nl/.style={densely dashed, gray}]
+\node[v] (c) at (0,0) {$c$};
+\node[v] (a) at (-1.6,1.1) {$l_1$};
+\node[v] (b) at (0,1.5) {$l_2$};
+\node[v] (d) at (1.6,1.1) {$l_3$};
+\node[v] (e) at (1.6,-1.0) {$l_4$};
+\draw[sp] (c)--(a); \draw[sp] (c)--(b); \draw[sp] (c)--(d); \draw[sp] (c)--(e);
+\draw[nl] (a)--(b); \draw[nl] (b)--(d); \draw[nl] (a)--(d);
+\draw[nl] (a) to[bend right=40] (e); \draw[nl] (b) to[bend left=50] (e); \draw[nl] (d)--(e);
+\node[align=left, font=\scriptsize, anchor=west] at (2.4,0.2)
+  {spokes (edges): 4\\leaf pairs (non-edges): 6\\keep $j$ leaves with $c$:\\[1pt] $\;\;(4-j)+\binom{j}{2}\ge 3$};
+\end{tikzpicture}
+\caption{A star with center $c$ and four leaves. Solid lines are edges and dashed lines are non-edges. Whichever leaves the cluster of $c$ keeps, at least three pairs are edited, while a packing of paths on three vertices could certify at most two using the same four edges.}
+\label{fig:star}
+\end{figure}
+
+Stars combine into a bound when they do not overuse any pair. On a weighted instance a pair of weight $s(p)$ can be shared by up to $|s(p)|$ units of stars.
+
+\begin{definition}[Packing]
+A \emph{packing} assigns each star $S$ a non-negative integer number of units $w_S$ such that $\sum_{S\ni p} w_S\le|s(p)|$ for every pair $p$. Its value is $\sum_S w_S(|L_S|-1)$.
+\end{definition}
+
+\begin{proposition}\label{prop:packing}
+The value of any packing is a lower bound on $\OPT(s)$. The statement remains true if the units $w_S$ are arbitrary non-negative reals.
+\end{proposition}
+\begin{proof}
+Fix a clustering and let $z_p\in\{0,1\}$ indicate that pair $p$ is edited. Then
+\begin{align*}
+\cost=\sum_p |s(p)|\,z_p &\ge \sum_p z_p\sum_{S\ni p}w_S\\
+&= \sum_S w_S\sum_{p\in S}z_p \ge \sum_S w_S(|L_S|-1),
+\end{align*}
+using the capacity constraint and then Lemma~\ref{lem:star}. Integrality of $w_S$ is not used.
+\end{proof}
+
+The second sentence of Proposition~\ref{prop:packing} is what capacity scaling exploits in Section~\ref{sec:method}: a fractional packing is still a valid bound, so any way of producing one without fractional arithmetic yields a stronger bound for free. The first sentence is what makes pruning sound: if a packing of the current instance has value greater than the remaining budget, no clustering within the budget exists below that node.
+
+\subsection{Evaluation Settings}
+Two benchmark sources are used, with deliberately different roles. Table~\ref{tab:settings} summarizes them.
+
+\begin{table}[H]
+\centering
+\caption{The two evaluation settings}
+\label{tab:settings}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{p{1.3cm}p{3.1cm}p{3.1cm}}
+\toprule
+ & \textbf{SPOJ ADAPARTI} & \textbf{PACE 2021 exact} \\ \midrule
+Role & Correctness: hidden tests act as an independent oracle & Runtime against KaPoCE \\
+Input & $T$ cases, each $n$ and an $n\times n$ 0/1 adjacency matrix & One graph per file, \texttt{p cep $n$ $m$} header then $m$ edges \\
+Output & $\OPT$, promised to be at most 12 & An optimal edit set \\
+Size & $T\le100$, $n\le62$ & $10\le n\le620$, $11\le m\le163{,}863$ (public set) \\
+Instances & Hidden judge data & 100 public of 200 \\
+Limits & 3\,s, 1536\,MB, source $\le50{,}000$ bytes & 30 min per instance \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{SPOJ ADAPARTI}
+The problem \texttt{ADAPARTI} \cite{spojadaparti} is Cluster Editing in a story setting: friendships between guests must be created or broken so that the guests split into parties in which everyone is friends with everyone else. The input gives $1\le T\le100$ test cases. Each consists of a number $1\le n\le62$ followed by the $n$ rows of a symmetric 0/1 matrix whose diagonal entries are 1, since every guest is a friend of itself; the solver ignores the diagonal. The expected output is the minimum number of edits that turns the graph into a cluster graph, and the statement promises that this number never exceeds 12. The limits are 3\,s, 1536\,MB of memory and 50{,}000 bytes of source code.
+
+The promise makes the task an optimization problem with a known budget $k=12$: the solver may discard any partial solution that already costs more than 12, but must find the exact optimum below that. Any error in the solver shows up as a wrong number. An answer that is too high means the upper bound was not improved to the optimum, and an answer that is too low means a bound or a forced choice was unsound.
+
+We use this problem for correctness because its test data are hidden and were not designed by us. The local exactness checks described in Section~\ref{sec:results} compare against brute force on instances we generate, which can share blind spots with the generator; the judge's data cannot.
+
+\subsubsection{PACE 2021 Exact Track}
+The PACE 2021 exact track consists of 200 instances, of which the 100 with odd numbers, \instance{001} to \instance{199}, are public \cite{kellerhals2021}. Each instance is a file in the DIMACS-like \texttt{.gr} format: a header line \texttt{p cep $n$ $m$} followed by $m$ lines, each with the two endpoints of an edge, numbered from 1. The public instances range from 10 vertices and 11 edges to 620 vertices and 163{,}863 edges. The challenge allowed 30 minutes per instance and ranked solvers by the number of instances solved \cite{kellerhals2021}. The public set contains five pairs of identical graphs, so it holds 95 distinct graphs; we report results over all 100 files to remain comparable with the challenge.
+
+We compare against KaPoCE because it won the exact track \cite{pace2021results} and because its authors' analysis of the lower bound as the bottleneck \cite{blasius2022} is the starting point of this work. KaPoCE is run from its public source on the same machine, instances and limit as \solver{} \cite{kapocesrc}. The hidden half of the PACE set is not available to us, so our results cover only the public instances.
+
+\subsection{Evaluation Criteria}
+A run on an instance is \emph{solved} if it terminates within the time limit with a reported optimum. We evaluate the solvers by the following criteria, in order of priority.
+
+\begin{enumerate}
+    \item \textbf{Exactness.} Every reported optimum must be correct. On SPOJ this is the judge's verdict; on PACE it is checked by agreement between the two solvers on every instance both solve, and by brute force on small generated instances.
+    \item \textbf{Instances solved} within 30 minutes on the public PACE set, the challenge's own ranking criterion \cite{kellerhals2021}.
+    \item \textbf{Running time} on the instances both solvers solve, reported as CPU time.
+    \item \textbf{Search effort}, measured as the number of search nodes, which separates the effect of a stronger bound from the effect of cheaper nodes.
+\end{enumerate}
+
+Criteria 1 and 2 are what an exact solver is for. Criteria 3 and 4 explain where the differences come from, and Section~\ref{sec:results} uses them to attribute each result to a stage of the method.
+
+%=====================================================================
+\section{Methodology}
+\label{sec:method}
+%=====================================================================
+The method turns the observation of Section~\ref{sec:intro}, that the lower bound decides the running time, into a solver whose bound is both strong and cheap at every node. It processes each connected component independently through the pipeline of Fig.~\ref{fig:method_pipeline}. The component is first scaled by $D$. A root phase then brackets its optimum and contracts it with forced choices, possibly escalating $D$ when that pays. Finally a budget search runs depth-first searches that share one star packing, which is repaired at each node and rolled back exactly on return. Every step either preserves the set of optimal solutions or only discards solutions that are provably not cheaper than one already known, and Theorem~\ref{thm:exact} at the end of this section assembles these facts into a proof that the solver is exact.
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}[
+    node distance=1.45cm,
+    startstop/.style={draw, rectangle, rounded corners, fill=white, text=black, font=\bfseries\small, minimum width=4.6cm, minimum height=0.75cm, align=center},
+    process/.style={draw, rectangle, fill=white, text=black, font=\small, minimum width=4.6cm, minimum height=0.75cm, align=center},
+    arrow/.style={thick, ->, >=stealth}]
+\node (in)    [startstop]                {Component $G_i$};
+\node (scale) [process, below of=in]     {Scale weights by $D$ (Sec.~\ref{ssec:scaling})};
+\node (root)  [process, below of=scale]  {Root bracketing (Sec.~\ref{ssec:root})};
+\node (autod) [process, below of=root]   {Escalate $D$ if it pays (Sec.~\ref{ssec:autod})};
+\node (srch)  [process, below of=autod]  {Budget search (Sec.~\ref{ssec:search})};
+\node (dfs)   [process, below of=srch]   {Persistent packing DFS (Sec.~\ref{ssec:persist})};
+\node (out)   [startstop, below of=dfs]  {$\OPT(G_i)$};
+\draw [arrow] (in) -- (scale);
+\draw [arrow] (scale) -- (root);
+\draw [arrow] (root) -- (autod);
+\draw [arrow] (autod) -- (srch);
+\draw [arrow] (srch) -- (dfs);
+\draw [arrow] (dfs) -- (out);
+\draw [arrow] (autod.east) -- ++(0.55,0) |- node[pos=0.25, right, font=\scriptsize]{double $D$} (root.east);
+\draw [arrow] (dfs.west) -- ++(-0.55,0) |- node[pos=0.25, left, font=\scriptsize]{next budget} (srch.west);
+\end{tikzpicture}
+\caption{Processing of one connected component. The loop on the right reruns the root phase on the contracted instance at twice the scale; the loop on the left is the binary search over budgets, each trial being one depth-first search.}
+\label{fig:method_pipeline}
+\end{figure}
+
+\subsection{Component Decomposition and Capacity Scaling}
+\label{ssec:scaling}
+
+\subsubsection{Mathematical Formalization}
+The input graph is first split into its connected components. Components with at most two vertices are already cliques and cost nothing; every other component is loaded as a weighted instance with $s(uv)=+1$ on edges and $-1$ on non-edges and solved alone. This is exact because an optimal clustering never places vertices of two components in one cluster: splitting such a cluster along the components removes only non-edges from inside clusters and splits no edge, so it cannot raise the cost \cite{gramm2005}.
+
+Each component's weights are then multiplied by the current scale $D$. The scaled instance is an ordinary weighted instance, so nothing downstream knows that scaling took place, and the following proposition is all that connects it to the original.
+
+\begin{proposition}\label{prop:scaling}
+Let $s^{(D)}=D\cdot s$ for a positive integer $D$, with $D\cdot(-\infty)=-\infty$. Then
+\begin{enumerate}[label=(\alph*)]
+    \item $\OPT(s^{(D)})=D\cdot\OPT(s)$;
+    \item a packing of $s^{(D)}$ with units $w_S$ and value $v$ yields the fractional packing $w_S/D$ of $s$, whose value is $v/D$;
+    \item every merge and forbid applied to $s^{(D)}$ produces weights and costs that are multiples of $D$;
+    \item for a budget $B$ that is a multiple of $D$ and any bound $b$, $b>B$ holds if and only if $D\lceil b/D\rceil>B$.
+\end{enumerate}
+\end{proposition}
+\begin{proof}
+(a) By Equation~\eqref{eq:wcost}, every clustering's cost scales by $D$. (b) The capacity constraint $\sum_{S\ni p}w_S\le D|s(p)|$ divides by $D$, and Proposition~\ref{prop:packing} applies to real units. (c) A merge adds two multiples of $D$ and pays a minimum of two of them; a forbid pays one. (d) If $b\le B$ then $\lceil b/D\rceil\le B/D$ because $B/D$ is an integer; the converse is immediate since $D\lceil b/D\rceil\ge b$.
+\end{proof}
+
+Part (b) is the source of the strength: an integral packing of the scaled instance is a packing of the original in units of $1/D$, so two stars can share a pair of weight one by taking half of it each. Part (d) is the source of the rounding: since every achievable cost is a multiple of $D$ by part (c), the search only ever tests budgets that are multiples of $D$, and every pruning test then behaves as if the bound had been rounded up to the next multiple of $D$. None of the bound code needs fractional arithmetic, because the packing routines already handle general integer weights through star multiplicities \cite{blasius2022}.
+
+\subsubsection{Worked Example}
+The 5-cycle $C_5$ on vertices $1,\ldots,5$ shows both effects. Its only stars are its five induced paths $(i-1,i,i+1)$, each using two edges and the non-edge $\{i-1,i+1\}$. Every edge lies in two of these paths and every non-edge in one. At $D=1$ each pair has capacity one, so at most two paths can be packed and the bound is $2$. At $D=2$ each pair has capacity two, all five paths can be packed with one unit each, and the bound is $5$, which is $5/2$ in original units. A search at $D=2$ tests only even budgets, and the budget $4$ is pruned because $5>4$, so the optimum of the scaled instance is at least $6$ and $\OPT(C_5)\ge3$. The clustering $\{1,2,3\},\{4,5\}$ costs $3$ (insert $13$, delete $34$ and $15$), so the bound at $D=2$ is tight while the bound at $D=1$ is not.
+
+\subsection{Root Bracketing}
+\label{ssec:root}
+Before any branching, the root phase computes an upper bound, contracts the instance with forced choices, and brackets the optimum of what remains. It follows the structure of KaPoCE's root \cite{blasius2022}, with one difference noted below.
+
+\subsubsection{Upper Bound}
+The upper bound $\UB$ comes from a clustering heuristic in three steps: greedy agglomeration of clusters by summed affinity, maintained incrementally in a cluster-affinity matrix; local search that moves single vertices between clusters while the cost decreases; and iterated local search, which perturbs the incumbent by re-homing about one eighth of the vertices at random, re-optimizes, and keeps the result if it is no worse, for eight restarts by default. Plain random restarts of the agglomeration were rejected because they returned the same local optimum: on \instance{033} they gave 439 for 8, 32 and 128 restarts alike, while iterated local search reached the optimum 432.
+
+\subsubsection{Star Bound and Forced Choices}
+The lower bound at the root is a weighted star packing built and improved as in KaPoCE \cite{blasius2022}. Construction greedily colors, for each center in decreasing order of degree, the conflict graph among its free neighbors, where two neighbors conflict if they are adjacent; each color class with at least two members becomes a star. Local search then merges stars with the same center, drops a leaf and refills its capacity with two new candidates, or replaces low-value stars on a plateau, and runs while one round in five improves the packing. The local search stops after a fixed number of elementary operations, $6\times10^{7}$ by default, rather than a wall-clock limit, so that the same input always produces the same packing.
+
+Forced choices use this packing to fix pairs. For every unfixed pair $uv$ and each of the two decisions, the solver applies the decision tentatively, removes the stars that it invalidates, greedily adds stars into the capacity that it frees, and adds the cost that the decision pays. If the result exceeds the budget, the opposite decision is forced. Algorithm~\ref{alg:force} states the procedure, and the following lemma justifies it.
+
+\begin{lemma}\label{lem:force}
+Let $B$ be a budget and suppose that some valid lower bound on the cost of every solution that places $u,v$ together exceeds $B$. Then every solution of cost at most $B$ places $u,v$ apart, and forbidding $uv$ preserves all of them. The symmetric statement holds for merging.
+\end{lemma}
+\begin{proof}
+A solution placing $u,v$ together costs at least the bound, which exceeds $B$. The tentative packing is valid for the instance with the decision applied, because it removes every star that the change of sign on $uv$ invalidates and adds stars only within residual capacity, so by Proposition~\ref{prop:packing} its value plus the cost paid is such a bound.
+\end{proof}
+
+All forces of one round are justified against the same state and are each necessary for every solution within the budget, so they can be applied together; if two of them contradict each other, no solution within the budget exists. The budget at the root is $\UB$ minus the cost already paid by earlier forces. Since the heuristic clustering costs at most $\UB$, it satisfies every force, and so it remains a solution of the contracted instance. This invariant is what lets the budget search treat $\UB$ as known to be feasible.
+
+\begin{algorithm}[!ht]
+\caption{Star-bound forced choices at the root}
+\label{alg:force}
+\KwIn{Weighted instance $s$, packing $P$ valid for $s$, remaining budget $B$}
+\KwOut{Forces applied, or \texttt{infeasible}}
+$F\leftarrow\emptyset$\;
+\ForEach{unfixed pair $uv$}{
+  \ForEach{decision $d\in\{\text{merge},\text{forbid}\}$}{
+    $c\leftarrow$ cost that $d$ pays on $uv$\;
+    remove from $P$ every star made invalid by $d$, apply $d$ tentatively\;
+    greedily add stars around $u$ and $v$ into the freed capacity\;
+    \lIf{$c+\mathrm{value}(P)>B$}{add the opposite of $d$ on $uv$ to $F$}
+    restore $s$ and $P$\;
+  }
+}
+\lIf{$F$ contains both decisions for some pair}{\Return \texttt{infeasible}}
+apply all forces in $F$, charging their costs\;
+\Return $F$\;
+\end{algorithm}
+
+\subsubsection{Small Components and Upper-Bound Refresh}
+Forbids split the instance into components of positive pairs. Following KaPoCE, every such component of at most 20 vertices, leaving at least one other, is solved exactly by a nested call to the same procedure and removed, and its exact cost is charged \cite{blasius2022}. Turning a component's share of the lower bound into its exact cost tightens the remaining budget, which lets later forcing rounds fire. The decomposition is exact because the pairs between such components are non-positive, so separating them costs nothing.
+
+The root alternates these steps to a fixpoint: small components first, then star-bound forcing, then forcing from the weaker packing of induced paths when the star round fixes nothing, for at most 200 rounds. The one difference from KaPoCE is that after every round that applies forces we rerun the upper-bound heuristic on the contracted instance, which KaPoCE computes once \cite{blasius2022}. The cost already paid plus the new heuristic cost is a valid upper bound for the original instance, and the contracted instance is easier for the heuristic because forced decisions fix much of its structure. The bracket at the end of the root is $[\LB,\UB]$, with $\LB$ the larger of the star bound and the path bound of the contracted instance plus the cost paid. If $\LB$ reaches $\UB$, the component is solved without search.
+
+\subsection{Automatic Choice of the Scale}
+\label{ssec:autod}
+A larger $D$ strengthens the bound but multiplies the number of capacity units, and with it the cost of local search and the memory of the packing. Rather than fixing $D$ per instance, the root escalates it per component while escalation pays. After a root pass at scale $D$, let $g_D=(\UB-\LB)/D$ be the gap in original units and $a_D$ the number of vertices still alive. The pass is judged to have paid if it is the first pass, or if $g_D\le0.9\,g_{D/2}$, or if $a_D\le0.95\,a_{D/2}$. If it did not pay, the solver restores the snapshot taken before the doubling and continues at $D/2$. If it paid, and $2D$ does not exceed the maximum scale, at most 400 vertices remain alive, and the doubled weights cannot overflow, the solver snapshots the state, doubles every finite weight together with $\UB$ and the cost paid, and reruns the root phase on the contracted instance. The default maximum scale is 2, so in practice a component runs at $D=1$ or $D=2$.
+
+This rule is a heuristic stopping criterion and has no bearing on exactness: the contracted instance at any scale is a valid instance whose solutions within budget are those of the input, and the best total lower bound found at any pass is carried forward, since it bounds the original instance regardless of the scale at which it was found. Its purpose is that one binary runs every instance without a per-instance setting.
+
+\subsection{Budget Search}
+\label{ssec:search}
+The search determines the optimum of the contracted instance within the bracket. Working in units of $D$, let $\ell=\lceil\LB/D\rceil-1$, a level known to be infeasible, and $h=(\UB-\sigma)/D$, where $\sigma$ is the cost paid at the root, a level known to be feasible by the invariant of Section~\ref{ssec:root}. A trial at level $t$ asks whether the contracted instance has a solution of cost at most $Dt$, and is answered by one depth-first search with budget $Dt$. The driver binary-searches the integer interval $(\ell,h]$ and returns $\sigma+Dh$ once $h=\ell+1$; the component's optimum is that value divided by $D$.
+
+Every trial starts from a snapshot of the contracted instance and from the packing left by the root's last forcing round, which is valid for that instance, so the root's work on the packing is reused by every trial instead of being rebuilt. If that packing already exceeds the trial's budget, the trial fails without search.
+
+\subsection{Persistent Star Packing in the Search}
+\label{ssec:persist}
+
+\subsubsection{The Search Node}
+Algorithm~\ref{alg:node} gives the work at one node. A node with no conflict is a cluster graph and the trial succeeds. Otherwise the node first evaluates the packing bound of induced paths, which is cheap, and then, while at most 200 vertices are alive, improves the persistent star packing in place by one local-search round after a greedy fill of the free capacity. Either bound exceeding the remaining budget prunes the node. The branching pair is the unfixed pair of largest weight among those in at least one conflict, with ties broken by the number of conflicts through the pair, which is KaPoCE's rule \cite{blasius2022}; conflict counts per pair are maintained incrementally as weights change. The merge branch is explored first.
+
+\begin{algorithm}[!ht]
+\caption{One node of a trial with budget $B$}
+\label{alg:node}
+\KwIn{Instance $s$, persistent packing $P$, cost paid so far $c$}
+\KwOut{\texttt{true} if a solution of cost at most $B$ exists below this node}
+\lIf{$s$ has no conflict}{\Return \texttt{true}}
+\lIf{$c+\text{path bound}(s)>B$}{\Return \texttt{false}}
+fill free capacity of $P$ greedily; one local-search round on $P$\;
+\lIf{$c+\mathrm{value}(P)>B$}{\Return \texttt{false}}
+$uv\leftarrow$ heaviest unfixed pair in a conflict, ties by conflict count\;
+$\mu\leftarrow$ journal mark\;
+merge $u,v$ paying $c_m$; remove stars containing $u$ or $v$; re-seed $u$ as a center\;
+\lIf{$c+c_m\le B$ \textbf{and} node$(s,P,c+c_m)$}{\Return \texttt{true}}
+unmerge; undo $P$ to $\mu$\;
+forbid $uv$ paying $c_f=\max(s(uv),0)$; remove stars using $uv$ as a spoke\;
+\lIf{$c+c_f\le B$ \textbf{and} node$(s,P,c+c_f)$}{\Return \texttt{true}}
+restore $s(uv)$; undo $P$ to $\mu$\;
+\Return \texttt{false}\;
+\end{algorithm}
+
+\subsubsection{Local Repair}
+A branching decision changes the instance in a small region, and the following proposition identifies exactly which stars it invalidates.
+
+\begin{proposition}\label{prop:repair}
+Let $P$ be a valid packing of $s$. Removing every star that contains $u$ or $v$ after merging $u$ and $v$, every star that contains both $u$ and $v$ after forbidding an edge $uv$, and no star after forbidding a non-edge $uv$, leaves a valid packing of the resulting instance.
+\end{proposition}
+\begin{proof}
+A merge changes only pairs incident to $u$ or $v$, and every star using such a pair contains $u$ or $v$. Forbidding an edge flips the sign of $uv$, which invalidates exactly the stars using it as a spoke, and both endpoints lie in each of them. Forbidding a non-edge keeps its sign and raises its capacity to unbounded. In each case the surviving stars use only pairs whose sign is unchanged and whose capacity has not decreased.
+\end{proof}
+
+After the removal, the greedy fill regrows stars into the freed capacity, the merged vertex is re-seeded by one greedy coloring pass as a center, and the local-search round runs. The packing keeps its own residual-capacity array, separate from the one used by the path bound, because the latter is reset at every node. Most of a node's work is therefore spent where the branch disturbed the packing. The incremental packing is weaker than a rebuild on the same node: in an earlier measurement on \instance{065} it averaged 1324.8 against 1340.8 for a rebuild over 400 nodes. Its advantage is the cost per node, which Section~\ref{sec:results} measures.
+
+\subsection{Exact Rollback}
+\label{ssec:undo}
+On backtracking, the packing must return exactly to its state at the branch, because the sibling branch and every later node rely on it being valid. Restoring only the stars that the branch removed is not enough. The local search at descendant nodes also adds units to, and removes units from, stars that existed before the branch. Consider a forbidden non-edge $uv$ of weight $-w$: its capacity is unbounded while forbidden, so local search may place more than $w$ units on it. When the forbid is undone, its capacity returns to $w$, the surviving units exceed it, and the bound overcounts. With capacities of one this is rare, but scaling makes spare capacity common, and an earlier version that journaled only removals returned wrong answers on generated instances at $D=2$ and $D=4$.
+
+The solver therefore records every change of units during the search as a signed entry $(i,\pm w)$ in a journal, where $i$ is a star slot and $w$ the number of units added or removed. A mark is the pair consisting of the journal length and the number of star slots. Algorithm~\ref{alg:undo} restores a mark.
+
+\begin{algorithm}[!ht]
+\caption{Undo of the packing to a mark}
+\label{alg:undo}
+\KwIn{Journal $J$, mark $\mu=(j,k)$, branched pair $uv$}
+\KwOut{Packing state at the time of $\mu$}
+\For{$t\leftarrow|J|$ \KwTo $j+1$ \textbf{step} $-1$}{
+  $(i,\delta)\leftarrow J[t]$\;
+  \leIf{$\delta>0$}{remove $\delta$ units from slot $i$}{add $-\delta$ units back to slot $i$}
+}
+truncate $J$ to length $j$; truncate star slots to $k$\;
+recompute residual capacities of the rows of $u$ and $v$\;
+\end{algorithm}
+
+\begin{proposition}\label{prop:undo}
+After Algorithm~\ref{alg:undo}, the multiplicity of every star and the usage of every pair equal their values at the time of the mark.
+\end{proposition}
+\begin{proof}
+Multiplicities and usages change only through journaled additions and removals, and replaying each entry's inverse in reverse order cancels it. Slots created after the mark have been emptied by this replay and are discarded. Residual capacity is the weight's absolute value minus the usage, and the only weights that differ from their values at the mark are those of the branched pair's rows, which the caller restores before the residuals are recomputed.
+\end{proof}
+
+The same discipline applies to the instance itself. The weights overwritten by a merge are saved on a trail kept on the heap rather than in the recursion frame, so a search frame stays small and deep searches do not exhaust the stack. This is the standard trail idiom of SAT solvers \cite{een2003}.
+
+\subsection{SPOJ Translation}
+\label{ssec:spoj}
+The SPOJ submission is produced from the source of \solver{}, the file \texttt{startrail.cpp}, by a script, \texttt{make\_spoj.py}, that applies textual patches and fails if any patch no longer matches the source. It makes four changes and leaves the solver otherwise untouched:
+\begin{enumerate}
+    \item \textbf{Size.} The vertex limit is set to 65, enough for $n\le62$.
+    \item \textbf{Input and output.} The file reader and command-line driver are replaced by a buffered reader of $T$ adjacency matrices and a driver that prints one number per case. All environment-variable lookups are compiled to null, so every option takes its default value, including automatic $D$.
+    \item \textbf{Budget cap.} Components are solved in turn with a remaining cap $k_{\mathrm{rem}}=12-\text{(optima found so far)}$. A component returns early with the sentinel $(k_{\mathrm{rem}}+1)D$ once its total lower bound exceeds $k_{\mathrm{rem}}D$, the upper end of its budget search is clamped to the level $k_{\mathrm{rem}}+1$, and the driver stops as soon as the running total exceeds 12, printing $-1$. By the problem's promise this output never occurs on valid input; the cap exists so that the solver never spends time proving optima above 12.
+    \item \textbf{Source size.} Comments and diagnostic output are removed and identifiers are shortened, giving a 42{,}935-byte C++ file within the 50{,}000-byte limit the script enforces.
+\end{enumerate}
+This generated C++ file is the one submitted to SPOJ, where it was accepted.
+
+\begin{lemma}\label{lem:cap}
+With the budget cap, a component whose optimum $o$ satisfies $o\le k_{\mathrm{rem}}$ returns $o$, and a component with $o>k_{\mathrm{rem}}$ returns a value greater than $k_{\mathrm{rem}}$. Consequently the SPOJ driver prints $\OPT$ whenever $\OPT\le12$, which by the problem's promise is every valid input.
+\end{lemma}
+\begin{proof}
+The early return fires only when a valid lower bound exceeds $k_{\mathrm{rem}}$ in original units, so then $o>k_{\mathrm{rem}}$ and the sentinel exceeds $k_{\mathrm{rem}}$. Otherwise the binary search runs on $(\ell,\min(h,h_{\mathrm{cap}})]$ with $h_{\mathrm{cap}}$ the level whose total is $(k_{\mathrm{rem}}+1)D$. If $o\le k_{\mathrm{rem}}$, the feasible level of the optimum lies below $h_{\mathrm{cap}}$, and since feasibility is monotone in the level, the search finds it. If $o>k_{\mathrm{rem}}$, no level below $h_{\mathrm{cap}}$ is feasible, and the search ends at $h_{\mathrm{cap}}$, whose total exceeds $k_{\mathrm{rem}}$. Optima of components add, so the running total exceeds 12 exactly when $\OPT>12$, and while it does not, every component was solved exactly.
+\end{proof}
+
+\subsection{Correctness and Complexity Characterization}
+\label{ssec:complexity}
+
+\begin{theorem}\label{thm:exact}
+\solver{} returns $\OPT(G)$ for every input graph $G$ on which it terminates.
+\end{theorem}
+\begin{proof}
+Components are solved independently and their optima add (Section~\ref{ssec:scaling}). For one component, Proposition~\ref{prop:scaling}(a) relates the scaled and the original optimum. Every root force preserves all solutions of cost at most $\UB$ (Lemma~\ref{lem:force}), small components are solved exactly, and the heuristic clustering survives every force, so the contracted instance has a solution of cost $\UB-\sigma$ and its optimum plus $\sigma$ is the component's optimum. Each trial is exact: branching follows Lemma~\ref{lem:branch}, and a node is pruned only when a valid packing bound exceeds the remaining budget, which holds because the persistent packing is valid at every node by Proposition~\ref{prop:repair} on the way down and Proposition~\ref{prop:undo} on the way back. Feasibility is monotone in the budget, so the binary search over $(\ell,h]$, whose ends are infeasible and feasible respectively, returns the least feasible level.
+\end{proof}
+
+The worst case is exponential, as it must be for an NP-hard problem, and we do not prove a bound on the size of the search tree in terms of $k$. What the method changes is the cost of a node and the number of nodes. For an instance with $a$ live vertices, the branching-pair scan costs $O(a^2)$ using the maintained conflict counts. The repair after a merge touches only the stars at the two merged vertices, and undo costs time linear in the number of journal entries written below the mark, which is exactly the work done there; neither depends on the size of the packing as a whole. The bound evaluation itself is the greedy fill plus one local-search round, against a full construction and a converged local search for a rebuild. Memory is dominated by the weight, usage and residual-capacity matrices, $O(a^2)$ integers each, and by the journal, which holds the entries of the current root-to-node path only. Section~\ref{sec:results} measures these costs and the resulting node counts.
+
+%=====================================================================
+\section{Experimental Results and Analysis}
+\label{sec:results}
+%=====================================================================
+This section reports what \solver{} gets right, how many instances it solves, how fast, and where the time goes. Every number comes from one binary of \solver{} and one build of KaPoCE, each run over all 100 public instances.
+
+\subsection{Experimental Setup}
+All runs used one laptop with an Intel Core i5-13450HX (16 hardware threads) under WSL2 with 7.8\,GB of memory, Linux kernel 6.18 and g++ 15.2. \solver{} was compiled with \texttt{-O2 -march=native}, and KaPoCE from its public source \cite{kapocesrc} with its own flags, \texttt{-O3 -march=native}. Both solvers ran with their default settings. Each instance had a limit of 30 minutes of wall-clock time, as in PACE \cite{kellerhals2021}, and four runs of the same solver were executed in parallel. The two solvers were run at different times on the same machine, never alongside each other. We report CPU time, user plus system, measured per run. KaPoCE's CPU time matched its wall time on every run, so it used one core, as \solver{} does. KaPoCE outputs its edit set, and we take its size as KaPoCE's answer.
+
+\subsection{Correctness}
+Exactness is checked in three independent ways.
+\begin{enumerate}
+    \item \textbf{SPOJ.} The C++ source generated from \solver{} (Section~\ref{ssec:spoj}) is accepted on \texttt{ADAPARTI} \cite{spojadaparti}, whose test data we have never seen; Fig.~\ref{fig:spoj} shows ten submissions.
+    \item \textbf{Brute force.} An exactness gate of 1200 random graphs with 5 to 11 vertices and optima from 0 to 18, whose answers come from an independent dynamic program over vertex subsets, was rerun on the benchmark binary on 20 November 2026. It reported no mismatches with the default automatic scale, nor with the scale fixed at $D=1$, $2$ and $4$. The generated SPOJ source also passes it, both with the cap of 12 (expecting $-1$ above it) and with the cap disabled. A gate run takes under a second.
+    \item \textbf{Agreement with KaPoCE.} On all 84 PACE instances that both solvers solve, the two answers are identical.
+\end{enumerate}
+The fixed $D=2$ and $D=4$ runs matter because an earlier version of the rollback, which journaled only removals, failed this same gate at those scales (Section~\ref{ssec:undo}). None of the three checks is a proof, but they fail in different ways: the gate is exhaustive on small graphs, SPOJ is adversarial in ways we did not choose, and KaPoCE is an independent implementation on large ones.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{img/spoj_submissions_bw.png}
+\caption{Ten submissions of the generated C++ source to SPOJ \texttt{ADAPARTI} on 23 November 2026, newest first. Columns: submission ID, date, user, verdict, running time in seconds, memory, and language (C++14 compiled with Clang). All ten are accepted, in 0.90 to 0.97\,s against a limit of 3\,s, using 12\,MB against a limit of 1536\,MB.}
+\label{fig:spoj}
+\end{figure*}
+
+Fig.~\ref{fig:spoj} shows the same file submitted ten times over two and a half minutes. Every submission is accepted, and the reported times lie between 0.90 and 0.97\,s, with a mean of 0.92\,s, using about a third of the 3\,s limit. Memory stays at 12\,MB, under 1\% of the limit. The submissions were repeated because a single accepted verdict could hide a solver whose behavior depends on the run. \solver{} has no such dependence: both its random generators use fixed seeds, and its local search stops after a fixed number of operations rather than a fixed time (Section~\ref{ssec:root}), so it does the same work on every run. The identical verdicts are what that predicts, and the spread of 0.07\,s reflects the judge machine, not the solver. The time also shows that the SPOJ build needs none of the speed the PACE runs depend on: with at most 62 vertices per case and a budget that never exceeds 12, the judge's data test exactness rather than speed.
+
+\subsection{Instances Solved}
+Within 30 minutes, \solver{} solves 86 of the 100 public instances and KaPoCE solves 85. Two instances are solved only by \solver{}: \instance{053} ($n=100$, density 0.33) in 87\,s, and \instance{105} ($n=200$, density 0.62) in 477\,s. One is solved only by KaPoCE: \instance{193} ($n=400$, density 0.53) in 452\,s. Neither solver finishes the remaining 13. In the challenge itself KaPoCE solved 171 of all 200 instances \cite{pace2021results}; we have no result on the hidden half.
+
+\subsection{Running Time}
+Fig.~\ref{fig:scatter} compares the CPU time of the two solvers on every instance. On the 84 instances both solve, \solver{} uses 580\,s in total and KaPoCE 1230\,s. The totals are dominated by a few hard instances, so we also look at instances individually. On 40 of the 84 both solvers finish in under a second, which says little either way. On the other 44, \solver{} is faster on 38, and the geometric mean of KaPoCE's time over ours is 4.6. On the 13 instances where at least one solver needs 10\,s or more, \solver{} is faster on 12, with a geometric mean ratio of 6.2. The exception is \instance{093}, where KaPoCE takes 345\,s and \solver{} 419\,s. Table~\ref{tab:hard} lists these instances together with the one-sided ones.
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    width=\columnwidth, height=0.9\columnwidth,
+    xmode=log, ymode=log, xmin=0.04, xmax=4000, ymin=0.04, ymax=4000,
+    xlabel={KaPoCE CPU time (s)}, ylabel={\solver{} CPU time (s)},
+    xtick={0.1,1,10,100,1000}, ytick={0.1,1,10,100,1000},
+    xticklabels={0.1,1,10,100,1000}, yticklabels={0.1,1,10,100,1000},
+    tick label style={font=\scriptsize}, label style={font=\small},
+    grid=major, major grid style={gray!20},
+    legend style={font=\scriptsize, at={(0.03,0.97)}, anchor=north west, draw=gray!50},
+    legend cell align=left]
+\addplot[gray!60, dashed, forget plot] coordinates {(0.04,0.04) (4000,4000)};
+\addplot[gray!50, densely dotted, forget plot] coordinates {(1800,0.04) (1800,4000)};
+\addplot[gray!50, densely dotted, forget plot] coordinates {(0.04,1800) (4000,1800)};
+\node[font=\tiny, text=gray, rotate=90, anchor=south west] at (axis cs:1800,0.06) {30-min limit};
+\node[font=\scriptsize, text=black!60, anchor=south east] at (axis cs:900,0.06) {\solver{} faster};
+\node[font=\scriptsize, text=black!60, anchor=north west] at (axis cs:0.06,60) {KaPoCE faster};
+\addplot[only marks, mark=*, mark size=1.6pt, draw=white, fill=black!55, line width=0.3pt] coordinates {
+(0.05,0.05) (0.50,0.05) (0.60,0.05) (0.40,0.05) (0.10,0.05) (0.80,0.05) (0.20,0.05) (0.90,0.05) (0.10,0.05) (0.10,0.05) (1.10,0.05) (0.50,0.05) (0.70,0.05) (1.20,0.05) (1.00,0.05) (0.50,0.05) (0.70,0.05) (0.40,0.10) (2.10,0.05) (0.05,0.05) (0.40,0.05) (0.05,0.05) (0.10,0.05) (0.05,0.05) (2.40,0.30) (0.60,0.10) (3.90,0.10) (0.90,0.05) (0.30,0.05) (0.60,0.20) (2.20,0.30) (0.70,0.05) (0.70,0.20) (0.10,0.05) (2.10,0.30) (0.30,0.10) (0.05,0.05) (0.10,0.05) (1.00,0.05) (0.05,0.05) (1.20,0.30) (1.10,0.05) (0.20,0.10) (1.00,0.20) (1.10,0.30) (0.10,0.10) (0.60,0.05) (0.60,0.40) (0.50,0.20) (0.40,0.10) (2.70,0.50) (0.60,0.20) (0.70,0.20) (4.10,0.60) (0.20,0.60) (1.90,0.30) (1.60,0.30) (2.10,0.70) (2.00,0.30) (2.10,1.60) (5.30,1.90) (1.60,2.40) (1.10,2.50) (2.20,2.00) (17.50,2.50) (3.80,1.50) (1.40,2.70) (1.00,2.90) (2.50,1.40) (10.20,1.50) (3.50,3.40) (43.50,2.00) (14.60,2.20) (2.40,2.40) (59.30,1.80) (113.20,1.90) (9.80,4.80) (10.70,5.90) (11.00,2.90) (13.30,5.90) (98.00,8.00) (37.90,22.90) (368.50,66.50) (345.10,419.10)};
+\addlegendentry{both solve (84)}
+\addplot[only marks, mark=triangle*, mark size=2.8pt, draw=black, fill=black, line width=0.3pt] coordinates {(2600,86.80) (2600,477.10)};
+\addlegendentry{only \solver{} (2)}
+\addplot[only marks, mark=square*, mark size=2.1pt, draw=black, fill=white, line width=0.7pt] coordinates {(451.70,2600)};
+\addlegendentry{only KaPoCE (1)}
+\end{axis}
+\end{tikzpicture}
+\caption{CPU time per instance on the 100 public PACE 2021 instances, log scale. Points below the diagonal are faster for \solver{}. Instances one solver did not finish are drawn beyond the 30-minute line on that solver's axis; the 13 that neither finished are not drawn. Times under 0.05\,s are drawn at 0.05\,s.}
+\label{fig:scatter}
+\end{figure}
+
+\begin{table}[!t]
+\centering
+\caption{Instances that need at least 10\,s from either solver or are solved by only one. CPU times in seconds; ``---'' is a timeout. Nodes and $D$ are those of \solver{}.}
+\label{tab:hard}
+\scriptsize
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{lrrrrrrr}
+\toprule
+Instance & $n$ & Density & $\OPT$ & \solver{} & Nodes & $D$ & KaPoCE \\ \midrule
+\instance{015} & 40  & 0.38 & 181   & 1.8   & 1723   & 2 & 59.3  \\
+\instance{021} & 50  & 0.31 & 236   & 2.0   & 0      & 2 & 43.5  \\
+\instance{023} & 50  & 0.40 & 298   & 1.9   & 679    & 2 & 113.2 \\
+\instance{045} & 90  & 0.33 & 703   & 5.9   & 491    & 2 & 13.3  \\
+\instance{053} & 100 & 0.33 & 984   & 86.8  & 3926   & 2 & ---   \\
+\instance{055} & 100 & 0.40 & 1085  & 8.0   & 0      & 2 & 98.0  \\
+\instance{065} & 120 & 0.36 & 1481  & 66.5  & 2067   & 2 & 368.5 \\
+\instance{081} & 159 & 0.30 & 2042  & 22.9  & 0      & 2 & 37.9  \\
+\instance{093} & 180 & 0.40 & 3842  & 419.1 & 3721   & 2 & 345.1 \\
+\instance{099} & 184 & 0.08 & 650   & 2.2   & 331    & 2 & 14.6  \\
+\instance{105} & 200 & 0.62 & 5320  & 477.1 & 116208 & 1 & ---   \\
+\instance{117} & 211 & 0.30 & 2777  & 1.5   & 0      & 1 & 10.2  \\
+\instance{141} & 250 & 0.05 & 697   & 2.9   & 0      & 2 & 11.0  \\
+\instance{187} & 347 & 0.13 & 3814  & 2.5   & 0      & 1 & 17.5  \\
+\instance{193} & 400 & 0.53 & 20429 & ---   & ---    & --- & 451.7 \\
+\instance{199} & 620 & 0.85 & 27073 & 5.9   & 0      & 1 & 10.7  \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Where the Time Goes}
+The search is often not needed at all. Of the 86 instances \solver{} solves, 69 are closed by the root phase with no search node: forced choices contract the instance until the star bound meets the upper bound. This matches KaPoCE's authors' observation that the instances they solve are usually solved by reduction rules alone \cite{blasius2022}, and it means that on most instances the comparison is between root phases. Table~\ref{tab:hard} shows the same pattern among the hard instances. Several of the largest gains (\instance{021}, \instance{055}, \instance{117}, \instance{187}) come with zero nodes, where the persistent packing plays no part and the difference lies in the root phase. For the first two, which run at $D=2$, Section~\ref{ssec:ablation} shows that scaling is what closes them at the root. For \instance{117} and \instance{187}, which run at $D=1$, we have not isolated which part of the root phase makes the difference.
+
+The other 17 instances need a search, and there the persistent packing is what keeps nodes cheap. \instance{105} takes 116{,}208 nodes in 477\,s, about 4\,ms per node on an instance of 200 vertices, and \instance{053} takes 3926 nodes in 87\,s. For comparison, a from-scratch star bound cost about 25\,ms per node in our measurement on \instance{099} (Section~\ref{sec:intro}).
+
+\subsection{Effect of Capacity Scaling}
+\label{ssec:ablation}
+The automatic rule chose $D=2$ on 15 of the 86 solved instances and kept $D=1$ on the rest. To isolate its effect, we reran those 15 instances on the same binary with scaling switched off (\texttt{AUTOD=1}), so that they run at $D=1$. Table~\ref{tab:ablation} shows the result. All 15 are still solved, so scaling adds no instance at this limit, but it reduces the search on every one of them: six need no search at all at $D=2$, and the other nine need between 2.5 and 7.4 times fewer nodes. On the five instances that take more than 10\,s at $D=1$, this turns into a CPU-time reduction by factors of 1.9 to 9.9. On instances that take a few seconds or less, the extra local-search work of the larger scale can cost more than it saves, as on \instance{007} and \instance{045}.
+
+\begin{table}[!t]
+\centering
+\caption{The 15 instances on which \solver{} chose $D=2$, rerun with scaling off ($D=1$). CPU times in seconds; all answers agree.}
+\label{tab:ablation}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrrrr}
+\toprule
+ & \multicolumn{2}{c}{$D=2$ (default)} & \multicolumn{2}{c}{$D=1$} & \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Instance & CPU & Nodes & CPU & Nodes & CPU ratio \\ \midrule
+\instance{003} & 0.0   & 0    & 0.0   & 36    & ---  \\
+\instance{039} & 0.0   & 0    & 0.0   & 36    & ---  \\
+\instance{007} & 0.3   & 142  & 0.1   & 389   & 0.3  \\
+\instance{079} & 0.3   & 142  & 0.1   & 389   & 0.3  \\
+\instance{021} & 2.0   & 0    & 1.3   & 1704  & 0.7  \\
+\instance{015} & 1.8   & 1723 & 1.9   & 4389  & 1.1  \\
+\instance{099} & 2.2   & 331  & 3.9   & 2218  & 1.8  \\
+\instance{023} & 1.9   & 679  & 4.0   & 3872  & 2.1  \\
+\instance{045} & 5.9   & 491  & 5.2   & 3160  & 0.9  \\
+\instance{141} & 2.9   & 0    & 7.2   & 5186  & 2.5  \\
+\instance{055} & 8.0   & 0    & 15.2  & 3548  & 1.9  \\
+\instance{065} & 66.5  & 2067 & 160.4 & 15181 & 2.4  \\
+\instance{053} & 86.8  & 3926 & 180.0 & 29070 & 2.1  \\
+\instance{081} & 22.9  & 0    & 226.0 & 12319 & 9.9  \\
+\instance{093} & 419.1 & 3721 & 837.4 & 19832 & 2.0  \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Two effects can be read from the table. First, at $D=2$ six of these instances need no search at all, against none at $D=1$: the stronger bound closes them at the root. Second, \instance{053} is solved at $D=1$ in 180\,s, so the instance that only \solver{} solves is not due to scaling alone; at $D=1$ it would still be solved within the limit, and KaPoCE does not solve it at all. The gap on \instance{081}, a factor of 9.9, is the largest, and the search there disappears entirely.
+
+\subsection{Unsolved Instances}
+The 13 instances that neither solver finishes are listed in Table~\ref{tab:unsolved}. They fall into two groups. Nine are dense, with density between 0.18 and 0.39 and between 120 and 620 vertices. Four are large and sparse, with 330 to 620 vertices and density at most 0.10. \instance{193}, the instance only KaPoCE solves, is denser than either group. We have not analyzed per instance what stops each solver, so whether the two groups fail for different reasons is open.
+
+\begin{table}[!t]
+\centering
+\caption{The 13 instances neither solver finishes in 30 minutes.}
+\label{tab:unsolved}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrr@{\hspace{12pt}}lrrr}
+\toprule
+Instance & $n$ & $m$ & Density & Instance & $n$ & $m$ & Density \\ \midrule
+\instance{063} & 120 & 2251  & 0.32 & \instance{191} & 400 & 31201 & 0.39 \\
+\instance{083} & 160 & 4259  & 0.34 & \instance{197} & 620 & 35188 & 0.18 \\
+\instance{091} & 180 & 4602  & 0.29 & \instance{179} & 330 & 1370  & 0.03 \\
+\instance{101} & 200 & 6731  & 0.34 & \instance{181} & 330 & 3253  & 0.06 \\
+\instance{103} & 200 & 7081  & 0.36 & \instance{183} & 330 & 5613  & 0.10 \\
+\instance{167} & 300 & 14191 & 0.32 & \instance{195} & 620 & 3992  & 0.02 \\
+\instance{169} & 300 & 15456 & 0.35 &                &     &       &      \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Threats to Validity}
+\begin{itemize}
+    \item \textbf{One machine, one run.} Each solver was run once per instance on a laptop. KaPoCE's search is not deterministic, so another run could finish an instance it timed out on, or the reverse; none of its solves took more than 452\,s, far from the limit.
+    \item \textbf{Half the benchmark.} Only the 100 public instances are available, and five pairs among them are identical graphs, so they contain 95 distinct graphs.
+    \item \textbf{Tuning on the test set.} \solver{} was developed while measuring on these same instances, including parameters such as the local-search work budget. KaPoCE was tuned for the challenge without access to the hidden half either, but the risk of overfitting is larger for us.
+    \item \textbf{Ablation scope.} The scaling ablation covers only the 15 instances where $D=2$ was chosen; we did not test whether forcing $D=2$ on the other 71 would help or hurt.
+\end{itemize}
+
+%=====================================================================
+\section{Future Work}
+\label{sec:future}
+%=====================================================================
+\subsection{Improving the Solver}
+\textit{Merge forcing.} KaPoCE forces merges by probing promising pairs with a fully re-optimized bound \cite{blasius2022}; \solver{}'s forced choices only refill locally and rarely produce such merges. The journal makes these probes cheap to undo, so the rule fits the existing machinery, and it is a natural candidate for \instance{193}, the one instance only KaPoCE solves.
+
+\textit{Stronger root bounds.} Stars cannot express that each vertex belongs to exactly one cluster, a likely source of the remaining gap on dense instances. The cluster linear program \cite{mehrotra1998,cao2024} and semidefinite relaxations capture this; the question is whether either can be made cheap enough to run once at the root, where it would strengthen forced choices for the whole search.
+
+\textit{Finer scaling.} The scale is chosen per component and capped at $D=2$. Scaling only the pairs that several stars compete for, or escalating further where the gap keeps shrinking, could keep the gain while limiting the extra work.
+
+\textit{Parallel search.} Budget trials are independent searches, and subtrees can each keep their own packing and journal, so both levels parallelize naturally.
+
+\subsection{Applying the Approach}
+\textit{Weighted clustering.} \solver{} already handles integer weights, so it applies directly to Correlation Clustering on rounded similarity data, such as gene expression or document clustering \cite{bansal2004,gramm2005}.
+
+\textit{Other editing problems.} Neither idea depends on stars: Proposition~\ref{prop:scaling} holds for any weighted edit cost, and the journaled packing works for any packing bound that branches invalidate only locally. Quasi-threshold editing \cite{gottesburen2020} and Cluster Deletion \cite{gramm2005} are direct candidates.
+
+\textit{Certified gaps.} On instances it cannot finish, \solver{} still holds a lower and an upper bound, which certifies how far any clustering is from optimal. This can grade heuristic solvers, such as those of the PACE heuristic track \cite{kellerhals2021}, on instances whose optimum is unknown.
+
+\textit{Judging research code.} Generating an online-judge submission automatically from the research source, as in Section~\ref{ssec:spoj}, is a cheap and independent exactness test that other algorithm-engineering projects can reuse.
+
+\subsection{Strengthening the Evaluation}
+Repeated runs, the hidden half of the PACE set, and instances not used during development, such as planted-partition graphs or weighted application data, would show how far the advantage generalizes.
+
+%=====================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+%=====================================================================
+An exact Cluster Editing solver earns its keep by proving that nothing beats the clustering it already has, and this paper has been about making that proof cheaper without making it weaker. \solver{} keeps one star packing for the whole search instead of rebuilding it at every node. Three properties make this work. A branch invalidates only the stars that touch the changed pair, so local repair is enough (Proposition~\ref{prop:repair}). Every change the search makes to the packing, including those of local search, is journaled as a signed unit, so returning from a branch restores the packing exactly (Proposition~\ref{prop:undo}); an earlier version that journaled only removals was not exact. And multiplying every weight by an integer $D$ multiplies the optimum by exactly $D$ (Proposition~\ref{prop:scaling}), which turns the solver's integral packing into a fractional one in units of $1/D$ and rounds every bound up, without a line of fractional arithmetic. Theorem~\ref{thm:exact} combines these with the soundness of forced choices into a proof that the solver is exact.
+
+The experiments bear this out. On the 100 public instances of the PACE 2021 exact track, \solver{} solves 86 within 30 minutes against 85 for KaPoCE, the winner of the challenge, gives the same answer on every instance both solve, and needs 580\,s of CPU time on those instances against 1230\,s. Exactness is also supported independently: a submission generated mechanically from the same source is accepted on SPOJ's \texttt{ADAPARTI}, and the solver matches a brute-force oracle on 1200 small graphs at every scale we tried. Most of the gain is earned at the root: 69 of the 86 solved instances need no search at all, and switching scaling off on the 15 instances where it was chosen leaves all of them solvable but multiplies the search by 2.5 to 7.4 where search is needed, and the CPU time by up to 9.9.
+
+The result has a clear boundary. Thirteen instances remain unsolved by both solvers, nine of them dense and four large and sparse, and KaPoCE still solves one instance that \solver{} does not. None of the components is new on its own, and the contribution is the combination and its measured effect, on the public half of the benchmark only.
+
+Section~\ref{sec:future} lists what we would do next: borrow KaPoCE's merge-forcing rule, look for a stronger root bound for dense instances, choose the scale more finely, run in parallel, and try the same two ideas on other editing problems and on weighted data.
+
+\begin{thebibliography}{99}
+
+\bibitem{shamir2004}
+R. Shamir, R. Sharan, and D. Tsur, ``Cluster graph modification problems,'' \emph{Discrete Applied Mathematics}, vol. 144, no. 1--2, pp. 173--182, 2004, doi: 10.1016/j.dam.2004.01.007.
+
+\bibitem{bansal2004}
+N. Bansal, A. Blum, and S. Chawla, ``Correlation clustering,'' \emph{Machine Learning}, vol. 56, pp. 89--113, 2004, doi: 10.1023/B:MACH.0000033116.57574.95.
+
+\bibitem{cai1996}
+L. Cai, ``Fixed-parameter tractability of graph modification problems for hereditary properties,'' \emph{Information Processing Letters}, vol. 58, no. 4, pp. 171--176, 1996, doi: 10.1016/0020-0190(96)00050-6.
+
+\bibitem{gramm2005}
+J. Gramm, J. Guo, F. Hüffner, and R. Niedermeier, ``Graph-modeled data clustering: Exact algorithms for clique generation,'' \emph{Theory of Computing Systems}, vol. 38, no. 4, pp. 373--392, 2005, doi: 10.1007/s00224-004-1178-y.
+
+\bibitem{bocker2011}
+S. Böcker, S. Briesemeister, and G. W. Klau, ``Exact algorithms for cluster editing: Evaluation and experiments,'' \emph{Algorithmica}, vol. 60, pp. 316--334, 2011, doi: 10.1007/s00453-009-9339-7.
+
+\bibitem{bocker2012}
+S. Böcker, ``A golden ratio parameterized algorithm for cluster editing,'' \emph{Journal of Discrete Algorithms}, vol. 16, pp. 79--89, 2012, doi: 10.1016/j.jda.2012.04.005.
+
+\bibitem{chen2012}
+J. Chen and J. Meng, ``A $2k$ kernel for the cluster editing problem,'' \emph{Journal of Computer and System Sciences}, vol. 78, no. 1, pp. 211--220, 2012, doi: 10.1016/j.jcss.2011.04.001.
+
+\bibitem{cao2012}
+Y. Cao and J. Chen, ``Cluster editing: Kernelization based on edge cuts,'' \emph{Algorithmica}, vol. 64, no. 1, pp. 152--169, 2012, doi: 10.1007/s00453-011-9595-1.
+
+\bibitem{cygan2015}
+M. Cygan et al., \emph{Parameterized Algorithms}. Springer, 2015, doi: 10.1007/978-3-319-21275-3.
+
+\bibitem{hartung2015}
+S. Hartung and H. H. Hoos, ``Programming by optimisation meets parameterised algorithmics: A case study for cluster editing,'' in \emph{Learning and Intelligent Optimization (LION 9)}, LNCS vol. 8994, 2015, pp. 43--58, doi: 10.1007/978-3-319-19084-6\_5.
+
+\bibitem{kellerhals2021}
+L. Kellerhals, T. Koana, A. Nichterlein, and P. Zschoche, ``The PACE 2021 parameterized algorithms and computational experiments challenge: Cluster editing,'' in \emph{16th International Symposium on Parameterized and Exact Computation (IPEC 2021)}, LIPIcs vol. 214, 2021, pp. 26:1--26:18, doi: 10.4230/LIPIcs.IPEC.2021.26.
+
+\bibitem{pace2021results}
+PACE 2021, ``Results,'' [Online]. Available: \url{https://pacechallenge.org/2021/results/}.
+
+\bibitem{blasius2022}
+T. Bläsius, P. Fischbeck, L. Gottesbüren, M. Hamann, T. Heuer, J. Spinner, C. Weyand, and M. Wilhelm, ``A branch-and-bound algorithm for cluster editing,'' in \emph{20th International Symposium on Experimental Algorithms (SEA 2022)}, LIPIcs vol. 233, 2022, pp. 13:1--13:19, doi: 10.4230/LIPIcs.SEA.2022.13.
+
+\bibitem{kapocesrc}
+KaPoCE source code, [Online]. Available: \url{https://github.com/kittobi1992/cluster_editing}.
+
+\bibitem{bartier2021}
+V. Bartier, G. Bathie, N. Bousquet, M. Heinrich, T. Pierron, and U. Prieto, ``PACE solver description: PaSTEC -- PAths, Stars and Twins to Edit Towards Clusters,'' in \emph{16th International Symposium on Parameterized and Exact Computation (IPEC 2021)}, LIPIcs vol. 214, 2021, pp. 29:1--29:4, doi: 10.4230/LIPIcs.IPEC.2021.29.
+
+\bibitem{bille2021}
+A. Bille, D. Brandenstein, and E. Herrendorf, ``PACE solver description: ADE-solver,'' in \emph{16th International Symposium on Parameterized and Exact Computation (IPEC 2021)}, LIPIcs vol. 214, 2021, pp. 28:1--28:4, doi: 10.4230/LIPIcs.IPEC.2021.28.
+
+\bibitem{gottesburen2020}
+L. Gottesbüren, M. Hamann, P. Schoch, B. Strasser, D. Wagner, and S. Zühlsdorf, ``Engineering exact quasi-threshold editing,'' in \emph{18th International Symposium on Experimental Algorithms (SEA 2020)}, LIPIcs vol. 160, 2020, pp. 10:1--10:14, doi: 10.4230/LIPIcs.SEA.2020.10.
+
+\bibitem{grotschel1990}
+M. Grötschel and Y. Wakabayashi, ``Facets of the clique partitioning polytope,'' \emph{Mathematical Programming}, vol. 47, pp. 367--387, 1990, doi: 10.1007/BF01580870.
+
+\bibitem{ailon2008}
+N. Ailon, M. Charikar, and A. Newman, ``Aggregating inconsistent information: Ranking and clustering,'' \emph{Journal of the ACM}, vol. 55, no. 5, pp. 23:1--23:27, 2008, doi: 10.1145/1411509.1411513.
+
+\bibitem{mehrotra1998}
+A. Mehrotra and M. A. Trick, ``Cliques and clustering: A combinatorial approach,'' \emph{Operations Research Letters}, vol. 22, no. 1, pp. 1--12, 1998, doi: 10.1016/S0167-6377(98)00006-6.
+
+\bibitem{cao2024}
+N. Cao, V. Cohen-Addad, E. Lee, S. Li, A. Newman, and L. Vogl, ``Understanding the cluster linear program for correlation clustering,'' in \emph{56th Annual ACM Symposium on Theory of Computing (STOC 2024)}, 2024, pp. 1605--1616, doi: 10.1145/3618260.3649749.
+
+\bibitem{edmonds1972}
+J. Edmonds and R. M. Karp, ``Theoretical improvements in algorithmic efficiency for network flow problems,'' \emph{Journal of the ACM}, vol. 19, no. 2, pp. 248--264, 1972, doi: 10.1145/321694.321699.
+
+\bibitem{een2003}
+N. Eén and N. Sörensson, ``An extensible SAT-solver,'' in \emph{Theory and Applications of Satisfiability Testing (SAT 2003)}, LNCS vol. 2919, 2004, pp. 502--518, doi: 10.1007/978-3-540-24605-3\_37.
+
+\bibitem{spojadaparti}
+Morass, ``ADAPARTI -- Ada and Parties,'' Sphere Online Judge, 2017. [Online]. Available: \url{https://www.spoj.com/problems/ADAPARTI/}.
+
+\end{thebibliography}
+
+\end{document}

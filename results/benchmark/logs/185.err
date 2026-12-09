@@ -1,0 +1,34 @@
+component n=62 finalD=1
+component n=9 finalD=1
+component n=6 finalD=1
+component n=40 finalD=1
+component n=9 finalD=1
+component n=12 finalD=1
+component n=11 finalD=1
+component n=22 finalD=1
+component n=7 finalD=1
+component n=5 finalD=1
+component n=3 finalD=1
+component n=4 finalD=1
+component n=6 finalD=1
+component n=6 finalD=1
+component n=4 finalD=1
+component n=4 finalD=1
+component n=3 finalD=1
+component n=3 finalD=1
+component n=5 finalD=1
+component n=3 finalD=1
+component n=6 finalD=1
+component n=5 finalD=1
+component n=3 finalD=1
+component n=3 finalD=1
+component n=8 finalD=1
+component n=3 finalD=1
+component n=3 finalD=1
+component n=4 finalD=1
+component n=4 finalD=1
+component n=3 finalD=1
+component n=3 finalD=1
+component n=4 finalD=1
+nodestar_calls=0 nodestar_wins=0 nodestar_prunes=0 root_forced=379 node_forced=-379 fc_infeasible=0 red_forbid=0 red_merge=0 ls_tried=5470 ls_accept=5300 ls_reject=170 dfs_nodes=0
+ls_cand_hist(0..6,7+): 4905 388 7 0 0 0 0 0

@@ -1,0 +1,8 @@
+component n=64 finalD=2
+component n=56 finalD=2
+component n=102 finalD=2
+component n=36 finalD=1
+component n=84 finalD=2
+component n=72 finalD=2
+component n=26 finalD=1
+TIMELIMIT exceeded (1802.6s)
