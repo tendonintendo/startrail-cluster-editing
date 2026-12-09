@@ -1,0 +1,126 @@
+diff --git a/cluster_editing/context/context_enum_classes.h b/cluster_editing/context/context_enum_classes.h
+index e401d7f..9768004 100644
+--- a/cluster_editing/context/context_enum_classes.h
++++ b/cluster_editing/context/context_enum_classes.h
+@@ -18,6 +18,7 @@
+ 
+ #pragma once
+ 
++#include <cstdint>
+ #include <iostream>
+ #include <string>
+ 
+diff --git a/cluster_editing/datastructures/fast_reset_flag_array.h b/cluster_editing/datastructures/fast_reset_flag_array.h
+index 4fd795d..2d9b091 100644
+--- a/cluster_editing/datastructures/fast_reset_flag_array.h
++++ b/cluster_editing/datastructures/fast_reset_flag_array.h
+@@ -25,6 +25,7 @@
+ #include <cstdint>
+ #include <cstring>
+ #include <limits>
++#include <memory>
+ #include <vector>
+ 
+ #include "cluster_editing/macros.h"
+diff --git a/cluster_editing/exact/kab_bounds.cpp b/cluster_editing/exact/kab_bounds.cpp
+index 81a295e..ede950f 100644
+--- a/cluster_editing/exact/kab_bounds.cpp
++++ b/cluster_editing/exact/kab_bounds.cpp
+@@ -18,6 +18,7 @@
+ 
+ #include <cluster_editing/exact/kab_bounds.h>
+ 
++#include <array>
+ #include <vector>
+ #include <cassert>
+ #include <algorithm>
+diff --git a/cluster_editing/exact/lower_bounds.cpp b/cluster_editing/exact/lower_bounds.cpp
+index 961f7cd..c9b4cd4 100644
+--- a/cluster_editing/exact/lower_bounds.cpp
++++ b/cluster_editing/exact/lower_bounds.cpp
+@@ -19,6 +19,7 @@
+ #include <cluster_editing/exact/lower_bounds.h>
+ #include <cluster_editing/exact/star_bound.h>
+ 
++#include <array>
+ #include <cassert>
+ #include <vector>
+ #include <numeric>
+diff --git a/cluster_editing/exact/solver.cpp b/cluster_editing/exact/solver.cpp
+index 134ab30..be8999f 100644
+--- a/cluster_editing/exact/solver.cpp
++++ b/cluster_editing/exact/solver.cpp
+@@ -161,6 +161,7 @@ Solution ExactSolver::solve(Instance inst, int budget_limit) {
+         auto t1 = chrono::steady_clock::now();
+         auto upper = solve_heuristic(inst).cost;
+         if(verbose) cout << "upper bound " << upper << endl;
++        if(verbose) cout << "raw star bound (unreduced) " << star_bound(inst, INF) << "  raw p3 packing bound " << packing_local_search_bound(inst, INF) << endl;
+         if(auto opt = thomas(inst); opt) inst = *opt; // TODO multiple thomas reductions
+         if(auto opt = distance4Reduction(inst); opt) inst = *opt;
+         while(true) {
+diff --git a/cluster_editing/io/command_line_options.cpp b/cluster_editing/io/command_line_options.cpp
+index fa0a224..9a6cd63 100644
+--- a/cluster_editing/io/command_line_options.cpp
++++ b/cluster_editing/io/command_line_options.cpp
+@@ -20,7 +20,12 @@
+ #include "cluster_editing/macros.h"
+ 
+ #include <boost/program_options.hpp>
++#ifdef _WIN32
++#include <process.h>
++#else
+ #include <sys/ioctl.h>
++#include <unistd.h>
++#endif
+ 
+ #include <iostream>
+ #include <fstream>
+@@ -32,15 +37,26 @@ namespace cluster_editing {
+ 
+   namespace platform {
+     int getTerminalWidth() {
++      // Cosmetic (output line-wrapping) only; not part of the solver's algorithm.
++      // sys/ioctl.h's TIOCGWINSZ has no Windows equivalent, so this just reports a
++      // fixed width there instead of querying the real terminal size.
++#ifdef _WIN32
++      return 80;
++#else
+       int columns = 0;
+       struct winsize w = { };
+       ioctl(0, TIOCGWINSZ, &w);
+       columns = w.ws_col;
+       return columns;
++#endif
+     }
+ 
+     int getProcessID() {
++#ifdef _WIN32
++      return _getpid();
++#else
+       return getpid();
++#endif
+     }
+   }  // namespace platform
+ 
+diff --git a/cluster_editing/io/draw_graph.cpp b/cluster_editing/io/draw_graph.cpp
+index 793b632..606268a 100644
+--- a/cluster_editing/io/draw_graph.cpp
++++ b/cluster_editing/io/draw_graph.cpp
+@@ -32,7 +32,7 @@ void draw_graph(const std::filesystem::path& graph_file_in,
+                 const std::filesystem::path& partition_file_in,
+                 const std::filesystem::path& ipe_file_out)
+ {
+-  Graph G = io::readGraphFile(graph_file_in);
++  Graph G = io::readGraphFile(graph_file_in.string());
+   draw_graph(G, read_coords(coords_file_in, G.numNodes()),
+              read_partition(partition_file_in, G.numNodes()),
+              ipe_file_out);
+@@ -47,7 +47,7 @@ void draw_graph(const Graph& G,
+   max_partition++;
+ 
+   // write ipe file
+-  IpeFile ipe(ipe_file_out);
++  IpeFile ipe(ipe_file_out.string());
+   for (auto u : G.nodes()) {
+     for (const NodeID& v : G.neighbors(u)) {
+       Color v_col = hsv(partition[v] * 360 / max_partition, 1, 0.8);
